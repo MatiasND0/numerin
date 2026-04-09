@@ -4,16 +4,26 @@ Este directorio centraliza decisiones de arquitectura, guias de trabajo y notas 
 
 ## Estructura
 
-- `docs/IA/AGENT.md`: directivas base para trabajar con asistentes de IA sobre este firmware.
-- `docs/IA/ARQUITECTURA.md`: arquitectura inicial del teclado HID con ESP32-S3 + ST7789.
-- `docs/IA/DECISION_LOG.md`: historial de decisiones tecnicas del proyecto.
+- `docs/IA/AGENT.md`: directivas base para trabajar con asistentes de IA.
+- `docs/IA/ARQUITECTURA.md`: arquitectura MVP vigente.
+- `docs/IA/DECISION_LOG.md`: historial de decisiones tecnicas.
 
 ## Alcance actual
 
 - Firmware base en ESP-IDF.
-- Menu grafico basico en pantalla ST7789.
+- UI grafica en ST7789 bajo patron MVP.
 - Reproduccion de GIF por frames RGB565 desde SPIFFS.
 - BLE HID inicial (tipo mouse) con pairing desde menu y scroll por encoder.
+
+## Layout de codigo vigente
+
+- `src/drivers/`: acceso a hardware y servicios low-level.
+- `src/model/`: estado y logica de dominio.
+- `src/view/`: render de pantallas y estado visual.
+- `src/presenter/`: coordinacion entre modelo y vista.
+- `include/`: API publica de modulos.
+- `config/config.h`: pines y parametros globales.
+- `main/main.cpp`, `main/tasks.cpp`: arranque del firmware.
 
 ## Tabla de conexiones
 

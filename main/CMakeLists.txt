@@ -1,14 +1,27 @@
 idf_component_register(
     SRCS
         "hid_ble/hid_ble.c"
-        "main.c"
-        "st7789/st7789.c"
-        "ui_menu/ui_menu.c"
+        "main.cpp"
+        "tasks.cpp"
+        "../src/drivers/encoder_driver.cpp"
+        "../src/drivers/matrix_driver.cpp"
+        "../src/drivers/st7789_driver.cpp"
+        "../src/drivers/bth_usb_driver.cpp"
+        "../src/drivers/led_driver.cpp"
+        "../src/model/encoder_model.cpp"
+        "../src/model/matrix_model.cpp"
+        "../src/model/display_model.cpp"
+        "../src/model/communication_model.cpp"
+        "../src/model/led_model.cpp"
+        "../src/view/display_view.cpp"
+        "../src/view/led_view.cpp"
+        "../src/presenter/numpad_presenter.cpp"
+        "../src/presenter/communication_presenter.cpp"
     INCLUDE_DIRS
         "."
+        "../config"
+        "../include"
         "hid_ble/inc"
-        "st7789/inc"
-        "ui_menu/inc"
     REQUIRES
         bt
         esp_hid

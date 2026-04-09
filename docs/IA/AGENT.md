@@ -13,9 +13,12 @@ Estado actual:
 
 ## 2) Referencias clave del codigo
 
-- Punto de entrada firmware: `main/main.c`
-- Driver del display: `main/st7789.c`, `main/st7789.h`
-- UI/menu: `main/ui_menu.c`, `main/ui_menu.h`
+- Punto de entrada firmware: `main/main.cpp`
+- Arranque de tareas: `main/tasks.cpp`
+- Driver del display: `src/drivers/st7789_driver.cpp`
+- UI/menu: `src/view/display_view.cpp`
+- Coordinador principal: `src/presenter/numpad_presenter.cpp`
+- Estado de UI: `src/model/display_model.cpp`
 - Build component: `main/CMakeLists.txt`
 - Build proyecto + imagen SPIFFS: `CMakeLists.txt`
 - Particiones flash: `partitions.csv`
@@ -29,24 +32,27 @@ Estado actual:
 1. Mantener cambios pequenos y verificables por build.
 2. No editar `build/` ni `managed_components/` salvo pedido explicito.
 3. Si se cambian rutas de assets, actualizar tambien `CMakeLists.txt` raiz.
-4. Si se cambian pines o perifericos, reflejarlo en `main/main.c` y en docs.
+4. Si se cambian pines o perifericos, reflejarlo en `config/config.h` y en docs.
 5. Mantener texto/documentacion en ASCII simple para evitar problemas de encoding.
-6. Respetar la arquitectura por capas (HAL display, UI, app state machine, luego HID).
+6. Respetar MVP: drivers -> model -> view -> presenter.
 
 ## 4) Flujo recomendado para tareas
 
-1. Leer contexto de `main/main.c` y `docs/IA/ARQUITECTURA.md`.
+1. Leer contexto de `main/main.cpp`, `src/presenter/numpad_presenter.cpp` y `docs/IA/ARQUITECTURA.md`.
 2. Implementar el cambio en modulo correspondiente.
-3. Ajustar CMake si se agregan archivos nuevos en `main/`.
+3. Ajustar CMake si se agregan archivos nuevos en `src/`, `include/` o `main/`.
 4. Ejecutar build local para validar compilacion.
 5. Actualizar documentacion cuando cambia comportamiento o estructura.
 6. Registrar decisiones de arquitectura/pines en `docs/IA/DECISION_LOG.md`.
 
-## 5) Convenciones de arquitectura (version inicial)
+## 5) Convenciones de arquitectura (MVP)
 
-- `main/main.c`: orquestacion, estado de pantallas, inicializacion HW.
-- `main/st7789.c`: comandos y primitives low-level del controlador LCD.
-- `main/ui_menu.c`: render de UI basica sobre framebuffer RGB565.
+- `src/drivers/*.cpp`: acceso a HW y stacks.
+- `src/model/*.cpp`: estado y reglas de negocio.
+- `src/view/*.cpp`: render y salida visual.
+- `src/presenter/*.cpp`: coordinacion de flujos.
+- `include/*.h`: contratos publicos entre capas.
+- `config/config.h`: constantes y pines globales.
 - SPIFFS: datos de animacion preconvertidos (`frame_XXXX.bin`).
 
 ## 6) Definicion de "Done" para cada cambio

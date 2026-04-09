@@ -1,4 +1,4 @@
-#include "ui_menu.h"
+#include "display_view.h"
 
 #include <stdio.h>
 
@@ -181,41 +181,9 @@ static void draw_text_center(uint8_t *framebuffer, int y, const char *text, uint
     draw_text(framebuffer, x, y, text, color, scale);
 }
 
-void ui_menu_init(ui_menu_state_t *state)
+void display_view_render_menu(uint8_t *framebuffer, const menu_model_t *menu, bool gif_available)
 {
-    if (!state) {
-        return;
-    }
-    state->selected = 0;
-}
-
-void ui_menu_next(ui_menu_state_t *state)
-{
-    if (!state) {
-        return;
-    }
-    state->selected = (state->selected + 1) % UI_MENU_ITEM_COUNT;
-}
-
-void ui_menu_prev(ui_menu_state_t *state)
-{
-    if (!state) {
-        return;
-    }
-    state->selected = (state->selected + UI_MENU_ITEM_COUNT - 1) % UI_MENU_ITEM_COUNT;
-}
-
-ui_menu_item_t ui_menu_get_selected(const ui_menu_state_t *state)
-{
-    if (!state) {
-        return UI_MENU_ITEM_PLAY_GIF;
-    }
-    return (ui_menu_item_t)state->selected;
-}
-
-void ui_menu_render(uint8_t *framebuffer, const ui_menu_state_t *state, bool gif_available)
-{
-    static const char *options[UI_MENU_ITEM_COUNT] = {
+    static const char *options[MENU_ITEM_COUNT] = {
         "REPRODUCIR GIF",
         "CONFIG HID",
         "CONEXION BT",
@@ -241,9 +209,9 @@ void ui_menu_render(uint8_t *framebuffer, const ui_menu_state_t *state, bool gif
     const int gap = 8;
     const int first_y = 50;
 
-    for (int i = 0; i < UI_MENU_ITEM_COUNT; i++) {
-        bool is_selected = (state && state->selected == i);
-        bool is_disabled = (i == UI_MENU_ITEM_PLAY_GIF && !gif_available);
+    for (int i = 0; i < MENU_ITEM_COUNT; i++) {
+        bool is_selected = (menu && menu->selected == i);
+        bool is_disabled = (i == MENU_ITEM_PLAY_GIF && !gif_available);
 
         int y = first_y + (i * (card_h + gap));
         uint8_t box_color = is_selected ? selected : card;
@@ -270,7 +238,7 @@ void ui_menu_render(uint8_t *framebuffer, const ui_menu_state_t *state, bool gif
     draw_text(framebuffer, 145, 230, "PULSAR", rgb332(210, 226, 245), 1);
 }
 
-void ui_render_bluetooth(uint8_t *framebuffer, bool bt_ready, bool bt_pairing_enabled, bool bt_connected)
+void display_view_render_bluetooth(uint8_t *framebuffer, bool bt_ready, bool bt_pairing_enabled, bool bt_connected)
 {
     const uint8_t bg = rgb332(14, 24, 40);
     const uint8_t top = rgb332(21, 58, 102);
@@ -301,7 +269,7 @@ void ui_render_bluetooth(uint8_t *framebuffer, bool bt_ready, bool bt_pairing_en
     }
 }
 
-void ui_render_system_info(uint8_t *framebuffer, int frame_count, bool gif_available)
+void display_view_render_system_info(uint8_t *framebuffer, int frame_count, bool gif_available)
 {
     char line[32];
 
@@ -322,7 +290,7 @@ void ui_render_system_info(uint8_t *framebuffer, int frame_count, bool gif_avail
     draw_text(framebuffer, 22, 200, "SELECT VOLVER", rgb332(180, 233, 200), 2);
 }
 
-void ui_render_placeholder(uint8_t *framebuffer, const char *title, const char *line1, const char *line2)
+void display_view_render_placeholder(uint8_t *framebuffer, const char *title, const char *line1, const char *line2)
 {
     const uint8_t bg = rgb332(27, 22, 16);
     const uint8_t top = rgb332(83, 58, 31);

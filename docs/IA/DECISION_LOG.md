@@ -2,6 +2,25 @@
 
 Registro cronologico de decisiones tecnicas del proyecto.
 
+## 2026-04-08 - Migracion a arquitectura MVP
+
+- Se migro la organizacion del firmware a estructura MVP:
+  - `src/drivers`
+  - `src/model`
+  - `src/view`
+  - `src/presenter`
+  - `include`
+  - `config`
+  - `main/main.cpp` + `main/tasks.cpp`
+- Se movio la orquestacion principal a `src/presenter/numpad_presenter.cpp`.
+- Se centralizaron pines y constantes globales en `config/config.h`.
+- Se agregaron interfaces publicas por modulo en `include/`.
+
+Motivo:
+- Reducir acoplamiento.
+- Facilitar escalado de pantallas y logica HID.
+- Dejar base limpia para integrar matriz numerica y teclado HID completo.
+
 ## 2026-04-01 - Estructura base de repo
 
 - Se movieron assets a rutas explicitas:
