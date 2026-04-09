@@ -1,0 +1,22 @@
+idf_component_register(
+    SRCS
+        "hid_ble/hid_ble.c"
+        "main.c"
+        "st7789/st7789.c"
+        "ui_menu/ui_menu.c"
+    INCLUDE_DIRS
+        "."
+        "hid_ble/inc"
+        "st7789/inc"
+        "ui_menu/inc"
+    REQUIRES
+        bt
+        esp_hid
+        led_strip
+        nvs_flash
+        spiffs
+        esp_timer
+        esp_driver_rmt
+        esp_driver_spi
+        esp_driver_gpio
+)

@@ -1,0 +1,80 @@
+# Decision Log
+
+Registro cronologico de decisiones tecnicas del proyecto.
+
+## 2026-04-01 - Estructura base de repo
+
+- Se movieron assets a rutas explicitas:
+  - `assets/gifs/` para fuentes GIF.
+  - `assets/frames/` para frames RGB565 usados en SPIFFS.
+- Se movio la herramienta de conversion a `tools/gif2bin.py`.
+- Se actualizo build para empaquetar SPIFFS desde `assets/frames`.
+
+Motivo:
+- Separar claramente codigo, herramientas y recursos para escalar el proyecto.
+
+## 2026-04-01 - UI inicial sin LVGL full-port
+
+- Se eligio una UI custom RGB565 en `main/ui_menu.c`.
+- Se implemento una state machine simple en `main/main.c`.
+
+Motivo:
+- Reducir complejidad en la etapa inicial y mantener control fino del rendimiento.
+
+## 2026-04-01 - Entrada por encoder AB + boton
+
+- Se reemplazo la navegacion de botones sueltos por un encoder mecanico tipo AB + SW.
+- Pines elegidos:
+  - `ENC_A`: `GPIO32`
+  - `ENC_B`: `GPIO33`
+  - `ENC_SW`: `GPIO25`
+- Se implemento decodificacion cuadratura con tabla Gray y acumulador por detent.
+
+Motivo:
+- Mejor UX de menu con un unico control fisico.
+- Reutiliza pines ya usados en la etapa anterior, sin recableado extra.
+
+## 2026-04-01 - Menu de conexion Bluetooth
+
+- Se agrego opcion `CONEXION BT` al menu principal.
+- Se agrego estado de app `APP_SCREEN_BT_CONNECT`.
+- La pantalla muestra estado Bluetooth (placeholder) y control de pairing:
+  - `SELECT` alterna `PAIRING ON/OFF`.
+  - Giro del encoder vuelve al menu principal.
+
+Motivo:
+- Habilitar flujo UX para conexion Bluetooth antes de integrar la capa HID/BLE completa.
+
+## 2026-03-31 - BLE HID real + scroll por encoder
+
+- Se implemento modulo `main/hid_ble.c` / `main/hid_ble.h`.
+- Se inicializa stack BLE (Bluedroid) y dispositivo HID BLE tipo mouse.
+- Se agrega reporte HID con rueda (`Wheel`) para enviar scroll.
+- En pantalla `CONEXION BT`:
+  - `SELECT` alterna pairing cuando no hay conexion.
+  - Encoder envia scroll HID cuando el host esta conectado.
+
+Motivo:
+- Pasar de placeholder de Bluetooth a una funcionalidad HID real, validable con el encoder.
+
+## 2026-03-31 - Ajuste de decoder de encoder por saltos de estado
+
+- Se redujo el polling de UI de `30 ms` a `4 ms` para no perder transiciones A/B.
+- Se agrego recuperacion de saltos diagonales (`00<->11`) usando direccion previa para mitigar lecturas perdidas.
+- Se mantuvieron logs de transicion para diagnostico fino.
+
+Motivo:
+- Resolver comportamiento erratico del encoder y warnings repetidos de transiciones invalidas.
+
+## 2026-03-31 - Ajuste de tabla de particiones para BLE HID
+
+- Se amplio la particion `factory` de `0xC0000` a `0x140000`.
+- Se movio `storage` a `0x150000` y se ajusto su tamano a `0x2B0000`.
+
+Motivo:
+- El binario con Bluetooth HID quedaba al limite de la particion de app.
+- Se deja margen para evolucion del firmware sin romper el build.
+
+## Regla de mantenimiento
+
+Cada cambio de arquitectura, pines, layout de carpetas o decisiones de performance debe agregar una nueva entrada en este archivo.
