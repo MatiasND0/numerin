@@ -11,4 +11,7 @@ extern "C" void app_main(void)
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "app_tasks_start failed: %s", esp_err_to_name(err));
     }
+    else {
+        ESP_LOGI(TAG, "app_tasks_start succeeded");
+    }
 }

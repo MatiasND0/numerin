@@ -16,6 +16,15 @@ Registro cronologico de decisiones tecnicas del proyecto.
 - Se centralizaron pines y constantes globales en `config/config.h`.
 - Se agregaron interfaces publicas por modulo en `include/`.
 
+## 2026-04-08 - Limpieza de entrypoint legado
+
+- Se elimino `main/main.c` (flujo monolitico legado).
+- Se mantiene un unico entrypoint: `main/main.cpp` + `main/tasks.cpp`.
+
+Motivo:
+- Evitar confusion de dos `app_main` posibles.
+- Mantener consistencia con la arquitectura MVP.
+
 Motivo:
 - Reducir acoplamiento.
 - Facilitar escalado de pantallas y logica HID.

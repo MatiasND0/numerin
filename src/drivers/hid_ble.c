@@ -1,19 +1,22 @@
 #include "hid_ble.h"
 
+static bool s_pairing_enabled = false;
+
 esp_err_t hid_ble_init(void)
 {
+    s_pairing_enabled = false;
     return ESP_ERR_NOT_SUPPORTED;
 }
 
 esp_err_t hid_ble_set_pairing_enabled(bool enabled)
 {
-    (void)enabled;
+    s_pairing_enabled = enabled;
     return ESP_ERR_NOT_SUPPORTED;
 }
 
 bool hid_ble_is_pairing_enabled(void)
 {
-    return false;
+    return s_pairing_enabled;
 }
 
 bool hid_ble_is_connected(void)
