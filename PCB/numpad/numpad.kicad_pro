@@ -39,7 +39,7 @@
         "pads": {
           "drill": 0.5,
           "height": 1.5,
-          "width": 1.5
+          "width": 1.05
         },
         "silk_line_width": 0.1,
         "silk_text_italic": false,
@@ -48,7 +48,7 @@
         "silk_text_thickness": 0.1,
         "silk_text_upright": false,
         "zones": {
-          "min_clearance": 0.5
+          "min_clearance": 1.25
         }
       },
       "diff_pair_dimensions": [
@@ -188,7 +188,8 @@
       ],
       "track_widths": [
         0.0,
-        1.0
+        0.25,
+        0.75
       ],
       "tuning_pattern_settings": {
         "diff_pair_defaults": {
@@ -476,7 +477,7 @@
     "classes": [
       {
         "bus_width": 12,
-        "clearance": 2.0,
+        "clearance": 0.5,
         "diff_pair_gap": 0.25,
         "diff_pair_via_gap": 0.25,
         "diff_pair_width": 0.2,
