@@ -16,6 +16,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "led_driver.h"
 #include "matrix_driver.h"
 #include "matrix_model.h"
 #include "rom/ets_sys.h"
@@ -236,6 +237,7 @@ static void numpad_presenter_task(void *arg) {
   ESP_ERROR_CHECK(encoder_driver_init());
   ESP_ERROR_CHECK(matrix_driver_init(on_matrix_key));
   matrix_model_init(&s_matrix);
+  led_driver_init();
 
   bool gif_available = false;
   if (init_spiffs() == ESP_OK && open_frames() == ESP_OK) {
@@ -286,6 +288,18 @@ static void numpad_presenter_task(void *arg) {
 
   while (true) {
     communication_model_process(&s_comm);
+
+    /* LED RGB: indicar modo de transporte */
+    communication_transport_t transport =
+        communication_model_get_transport(&s_comm);
+    if (transport == COMM_TRANSPORT_USB) {
+      led_driver_set_rgb(0, 0, 255); /* Azul = USB HID */
+    } else if (transport == COMM_TRANSPORT_BLE &&
+               communication_model_is_connected(&s_comm)) {
+      led_driver_set_rgb(255, 0, 0); /* Rojo = BLE HID */
+    } else {
+      led_driver_set_rgb(0, 0, 0); /* Apagado = sin conexion */
+    }
 
     /* Escaneo de matriz de teclado */
     matrix_driver_scan();

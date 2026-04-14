@@ -7,8 +7,7 @@
 #define CFG_PIN_MOSI 11
 #define CFG_PIN_CLK 12
 #define CFG_PIN_DC 10
-#define CFG_PIN_RST                                                            \
-  20 /* Reasignado: era GPIO9 (conflicto con COL3 de matriz) */
+#define CFG_PIN_RST 17 /* Reasignado: GPIO19/20 reservados para USB D-/D+ */
 #define CFG_PIN_BL 13
 
 #define CFG_PIN_ENC_A                                                          \
@@ -17,6 +16,9 @@
   15 /* Reasignado: era GPIO5 (conflicto con ROW3 de matriz) */
 #define CFG_PIN_ENC_SW                                                         \
   16 /* Reasignado: era GPIO6 (conflicto con ROW4 de matriz) */
+
+/* LED RGB WS2812 onboard (ESP32-S3-Zero Waveshare) */
+#define CFG_PIN_LED_RGB 21
 
 /* Matriz de teclado 5x4 (filas activas LOW, columnas activas LOW) */
 #define CFG_MATRIX_ROWS 5

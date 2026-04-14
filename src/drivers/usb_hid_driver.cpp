@@ -1,0 +1,125 @@
+#include "usb_hid_driver.h"
+
+#include "class/hid/hid_device.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "tinyusb.h"
+
+static const char *TAG = "usb_hid_driver";
+
+/************* TinyUSB descriptors ****************/
+
+#define TUSB_DESC_TOTAL_LEN                                                    \
+  (TUD_CONFIG_DESC_LEN + CFG_TUD_HID * TUD_HID_DESC_LEN)
+
+/* Solo teclado — sin mouse */
+const uint8_t hid_report_descriptor[] = {
+    TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(HID_ITF_PROTOCOL_KEYBOARD)),
+};
+
+const char *hid_string_descriptor[5] = {
+    (char[]){0x09, 0x04}, // 0: English
+    "Numerin",            // 1: Manufacturer
+    "Numerin Keyboard",   // 2: Product
+    "000001",             // 3: Serial
+    "HID Keyboard",       // 4: HID Interface
+};
+
+static const uint8_t hid_configuration_descriptor[] = {
+    TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUSB_DESC_TOTAL_LEN,
+                          TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_HID_DESCRIPTOR(0, 4, false, sizeof(hid_report_descriptor), 0x81, 16,
+                       10),
+};
+
+/********* TinyUSB HID callbacks (obligatorios) ***************/
+
+uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance) {
+  (void)instance;
+  return hid_report_descriptor;
+}
+
+uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id,
+                               hid_report_type_t report_type, uint8_t *buffer,
+                               uint16_t reqlen) {
+  (void)instance;
+  (void)report_id;
+  (void)report_type;
+  (void)buffer;
+  (void)reqlen;
+  return 0;
+}
+
+void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
+                           hid_report_type_t report_type, uint8_t const *buffer,
+                           uint16_t bufsize) {
+  (void)instance;
+  (void)report_id;
+  (void)report_type;
+  (void)buffer;
+  (void)bufsize;
+}
+
+/********* Driver API ***************/
+
+esp_err_t usb_hid_driver_init(void) {
+  ESP_LOGI(TAG, "Inicializando TinyUSB HID keyboard...");
+
+  const tinyusb_config_t tusb_cfg = {
+      .device_descriptor = NULL,
+      .string_descriptor = hid_string_descriptor,
+      .string_descriptor_count =
+          sizeof(hid_string_descriptor) / sizeof(hid_string_descriptor[0]),
+      .external_phy = false,
+#if (TUD_OPT_HIGH_SPEED)
+      .fs_configuration_descriptor = hid_configuration_descriptor,
+      .hs_configuration_descriptor = hid_configuration_descriptor,
+      .qualifier_descriptor = NULL,
+#else
+      .configuration_descriptor = hid_configuration_descriptor,
+#endif
+  };
+
+  esp_err_t err = tinyusb_driver_install(&tusb_cfg);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "tinyusb_driver_install failed: %s", esp_err_to_name(err));
+    return err;
+  }
+
+  ESP_LOGI(TAG, "TinyUSB HID keyboard OK");
+  return ESP_OK;
+}
+
+esp_err_t usb_hid_driver_send_key(uint8_t keycode, uint8_t modifier) {
+  if (!tud_mounted()) {
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  if (!tud_hid_ready()) {
+    return ESP_ERR_NOT_FINISHED;
+  }
+
+  /* Press: enviar keycode */
+  uint8_t keycodes[6] = {keycode, 0, 0, 0, 0, 0};
+  bool ok =
+      tud_hid_keyboard_report(HID_ITF_PROTOCOL_KEYBOARD, modifier, keycodes);
+  if (!ok) {
+    ESP_LOGW(TAG, "keyboard_report (press) failed");
+    return ESP_FAIL;
+  }
+
+  /* Espera breve para que el host procese el press */
+  vTaskDelay(pdMS_TO_TICKS(10));
+
+  /* Release: enviar reporte vacio */
+  ok = tud_hid_keyboard_report(HID_ITF_PROTOCOL_KEYBOARD, 0, NULL);
+  if (!ok) {
+    ESP_LOGW(TAG, "keyboard_report (release) failed");
+    return ESP_FAIL;
+  }
+
+  return ESP_OK;
+}
+
+bool usb_hid_driver_is_mounted(void) { return tud_mounted(); }

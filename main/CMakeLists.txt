@@ -6,6 +6,7 @@ idf_component_register(
         "../src/drivers/matrix_driver.cpp"
         "../src/drivers/st7789_driver.cpp"
         "../src/drivers/bth_usb_driver.cpp"
+        "../src/drivers/usb_hid_driver.cpp"
         "../src/drivers/hid_ble.c"
         "../src/drivers/led_driver.cpp"
         "../src/model/encoder_model.cpp"
