@@ -106,3 +106,33 @@ Motivo:
 ## Regla de mantenimiento
 
 Cada cambio de arquitectura, pines, layout de carpetas o decisiones de performance debe agregar una nueva entrada en este archivo.
+
+## 2026-04-14 - Implementacion de matriz de teclado 5x4
+
+- Se implemento `src/drivers/matrix_driver.cpp` con escaneo por columna activa LOW.
+- Se implemento `src/model/matrix_model.cpp` con keymap ASCII por defecto.
+- Se expandieron `include/matrix_driver.h` e `include/matrix_model.h` con API completa.
+- Se integro `matrix_driver_scan()` en el loop principal de `numpad_presenter.cpp`.
+
+### Reasignacion de pines por conflictos con la matriz
+
+La nueva matriz ocupa GPIO 2-6 (filas) y GPIO 1,7,8,9 (columnas).
+Los siguientes pines fueron reasignados para eliminar conflictos:
+
+| Componente     | Pin anterior | Pin nuevo | Motivo del conflicto           |
+|----------------|-------------|-----------|-------------------------------|
+| ST7789 RST     | GPIO 9      | GPIO 20   | GPIO 9 = COL3 de la matriz    |
+| Encoder CLK(A) | GPIO 4      | GPIO 14   | GPIO 4 = ROW2 de la matriz    |
+| Encoder DT(B)  | GPIO 5      | GPIO 15   | GPIO 5 = ROW3 de la matriz    |
+| Encoder SW     | GPIO 6      | GPIO 16   | GPIO 6 = ROW4 de la matriz    |
+
+Todos los cambios de pines se reflejan en `config/config.h` y en `docs/README.md`.
+
+### Arquitectura del driver de matriz
+
+- Filas: INPUT con pull-up interno (lectura LOW = tecla presionada).
+- Columnas: OUTPUT, normalmente HIGH; se activan LOW una por una en cada ciclo.
+- Debounce: contador de muestras consecutivas igual, umbral = 3 ciclos de scan.
+- Callback: `matrix_key_cb_t` invocado por el driver al confirmar cambio de estado.
+- `main.cpp` restaurado: se elimino el test temporal de GPIO y se reactivo `app_tasks_start()`.
+

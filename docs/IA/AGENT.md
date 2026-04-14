@@ -10,15 +10,18 @@ Estado actual:
 - Menu grafico basico.
 - Reproduccion de GIF (frames RGB565 desde SPIFFS).
 - Pantallas placeholder para configuracion HID e informacion del sistema.
+- Matriz de teclado 5x4 implementada con debounce y callback de eventos.
 
 ## 2) Referencias clave del codigo
 
 - Punto de entrada firmware: `main/main.cpp`
 - Arranque de tareas: `main/tasks.cpp`
 - Driver del display: `src/drivers/st7789_driver.cpp`
+- Driver de matriz: `src/drivers/matrix_driver.cpp`
 - UI/menu: `src/view/display_view.cpp`
 - Coordinador principal: `src/presenter/numpad_presenter.cpp`
 - Estado de UI: `src/model/display_model.cpp`
+- Estado de matriz: `src/model/matrix_model.cpp`
 - Build component: `main/CMakeLists.txt`
 - Build proyecto + imagen SPIFFS: `CMakeLists.txt`
 - Particiones flash: `partitions.csv`

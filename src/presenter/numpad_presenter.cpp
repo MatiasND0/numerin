@@ -16,6 +16,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "matrix_driver.h"
+#include "matrix_model.h"
 #include "rom/ets_sys.h"
 #include "st7789_driver.h"
 
@@ -26,418 +28,448 @@ static spi_device_handle_t s_spi = nullptr;
 static FILE *s_frames[CFG_MAX_FRAMES] = {0};
 static int s_frame_count = 0;
 
-static TickType_t ui_poll_delay_ticks(void)
-{
-    TickType_t ticks = pdMS_TO_TICKS(CFG_UI_INPUT_POLL_MS);
-    return (ticks == 0) ? 1 : ticks;
+static matrix_model_t s_matrix = {};
+static communication_model_t s_comm = {};
+
+/* Callback del driver de matriz: actualiza modelo y envia tecla HID. */
+static void on_matrix_key(uint8_t row, uint8_t col, bool pressed) {
+  matrix_model_update(&s_matrix, row, col, pressed);
+  if (!pressed)
+    return;
+
+  uint8_t ascii_kc = matrix_model_get_keycode(&s_matrix, row, col);
+  if (ascii_kc == MATRIX_KEY_NONE)
+    return;
+
+  uint8_t hid_kc = 0, hid_mod = 0;
+  if (!matrix_model_ascii_to_hid(ascii_kc, &hid_kc, &hid_mod))
+    return;
+
+  esp_err_t err = communication_model_send_key(&s_comm, hid_kc, hid_mod);
+  if (err != ESP_OK && err != ESP_ERR_INVALID_STATE &&
+      err != ESP_ERR_NOT_SUPPORTED) {
+    ESP_LOGW(TAG, "send_key err: %s", esp_err_to_name(err));
+  }
 }
 
-static void drain_pending_transactions(void)
-{
-    spi_transaction_t *ret_t = nullptr;
-    while (spi_device_get_trans_result(s_spi, &ret_t, 0) == ESP_OK) {
+static TickType_t ui_poll_delay_ticks(void) {
+  TickType_t ticks = pdMS_TO_TICKS(CFG_UI_INPUT_POLL_MS);
+  return (ticks == 0) ? 1 : ticks;
+}
+
+static void drain_pending_transactions(void) {
+  spi_transaction_t *ret_t = nullptr;
+  while (spi_device_get_trans_result(s_spi, &ret_t, 0) == ESP_OK) {
+  }
+}
+
+static esp_err_t init_spiffs(void) {
+  esp_vfs_spiffs_conf_t conf = {};
+  conf.base_path = "/spiffs";
+  conf.partition_label = "storage";
+  conf.max_files = CFG_MAX_FRAMES + 2;
+  conf.format_if_mount_failed = false;
+
+  esp_err_t err = esp_vfs_spiffs_register(&conf);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "esp_vfs_spiffs_register failed: %s", esp_err_to_name(err));
+    return err;
+  }
+
+  size_t total = 0;
+  size_t used = 0;
+  err = esp_spiffs_info(nullptr, &total, &used);
+  if (err == ESP_OK) {
+    ESP_LOGI(TAG, "SPIFFS mounted. Total=%u Used=%u", (unsigned)total,
+             (unsigned)used);
+  }
+
+  return ESP_OK;
+}
+
+static esp_err_t open_frames(void) {
+  char path[CFG_MAX_PATH_LEN] = {0};
+
+  s_frame_count = 0;
+  for (int i = 0; i < CFG_MAX_FRAMES; i++) {
+    snprintf(path, sizeof(path), "/spiffs/frame_%04d.bin", i);
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+      break;
     }
+    s_frames[s_frame_count++] = f;
+  }
+
+  if (s_frame_count == 0) {
+    ESP_LOGW(TAG, "No frames found in /spiffs");
+    return ESP_ERR_NOT_FOUND;
+  }
+
+  ESP_LOGI(TAG, "Opened %d frame files", s_frame_count);
+  return ESP_OK;
 }
 
-static esp_err_t init_spiffs(void)
-{
-    esp_vfs_spiffs_conf_t conf = {};
-    conf.base_path = "/spiffs";
-    conf.partition_label = "storage";
-    conf.max_files = CFG_MAX_FRAMES + 2;
-    conf.format_if_mount_failed = false;
+static esp_err_t stream_frame_dma(FILE *f, uint8_t **bufs) {
+  spi_transaction_t trans[CFG_PIPELINE_DEPTH] = {};
+  spi_transaction_t *ret_t = nullptr;
 
-    esp_err_t err = esp_vfs_spiffs_register(&conf);
+  size_t sent = 0;
+  int in_flight = 0;
+
+  size_t current_len = fread(bufs[0], 1, CFG_CHUNK_SIZE, f);
+  int current_idx = 0;
+  if (current_len == 0) {
+    return ESP_FAIL;
+  }
+
+  st7789_driver_set_window(s_spi, 0, 0, CFG_LCD_WIDTH - 1, CFG_LCD_HEIGHT - 1);
+
+  while (current_len > 0) {
+    memset(&trans[current_idx], 0, sizeof(spi_transaction_t));
+    trans[current_idx].length = current_len * 8;
+    trans[current_idx].tx_buffer = bufs[current_idx];
+
+    esp_err_t qret =
+        spi_device_queue_trans(s_spi, &trans[current_idx], portMAX_DELAY);
+    if (qret != ESP_OK) {
+      drain_pending_transactions();
+      ESP_LOGE(TAG, "queue_trans failed: %s", esp_err_to_name(qret));
+      return qret;
+    }
+    in_flight++;
+    sent += current_len;
+
+    int next_idx = (current_idx + 1) % CFG_PIPELINE_DEPTH;
+    size_t remaining = (sent < CFG_FRAME_BYTES) ? (CFG_FRAME_BYTES - sent) : 0;
+    size_t to_read = (remaining > CFG_CHUNK_SIZE) ? CFG_CHUNK_SIZE : remaining;
+    size_t next_len = 0;
+
+    if (in_flight >= CFG_PIPELINE_DEPTH) {
+      esp_err_t gret =
+          spi_device_get_trans_result(s_spi, &ret_t, portMAX_DELAY);
+      if (gret != ESP_OK) {
+        drain_pending_transactions();
+        ESP_LOGE(TAG, "get_trans_result failed: %s", esp_err_to_name(gret));
+        return gret;
+      }
+      in_flight--;
+    }
+
+    if (to_read > 0) {
+      next_len = fread(bufs[next_idx], 1, to_read, f);
+    }
+
+    if (next_len == 0 && in_flight > 0) {
+      esp_err_t gret =
+          spi_device_get_trans_result(s_spi, &ret_t, portMAX_DELAY);
+      if (gret != ESP_OK) {
+        drain_pending_transactions();
+        ESP_LOGE(TAG, "get_trans_result failed: %s", esp_err_to_name(gret));
+        return gret;
+      }
+      in_flight--;
+    }
+
+    current_idx = next_idx;
+    current_len = next_len;
+  }
+
+  while (in_flight > 0) {
+    esp_err_t dret = spi_device_get_trans_result(s_spi, &ret_t, portMAX_DELAY);
+    if (dret != ESP_OK) {
+      drain_pending_transactions();
+      ESP_LOGE(TAG, "drain get_trans_result failed: %s", esp_err_to_name(dret));
+      return dret;
+    }
+    in_flight--;
+  }
+
+  return (sent == CFG_FRAME_BYTES) ? ESP_OK : ESP_FAIL;
+}
+
+static esp_err_t present_ui_frame(const uint8_t *framebuffer, uint8_t *tx_buf) {
+  st7789_driver_set_window(s_spi, 0, 0, CFG_LCD_WIDTH - 1, CFG_LCD_HEIGHT - 1);
+
+  size_t total_pixels = CFG_LCD_WIDTH * CFG_LCD_HEIGHT;
+  size_t sent_pixels = 0;
+  const size_t max_chunk_pixels = CFG_CHUNK_SIZE / 2;
+
+  while (sent_pixels < total_pixels) {
+    size_t chunk_pixels = total_pixels - sent_pixels;
+    if (chunk_pixels > max_chunk_pixels) {
+      chunk_pixels = max_chunk_pixels;
+    }
+
+    for (size_t i = 0; i < chunk_pixels; i++) {
+      uint8_t px = framebuffer[sent_pixels + i];
+
+      uint8_t r3 = (px >> 5) & 0x07;
+      uint8_t g3 = (px >> 2) & 0x07;
+      uint8_t b2 = px & 0x03;
+
+      uint8_t r5 = (uint8_t)((r3 << 2) | (r3 >> 1));
+      uint8_t g6 = (uint8_t)((g3 << 3) | g3);
+      uint8_t b5 = (uint8_t)((b2 << 3) | (b2 << 1) | (b2 >> 1));
+
+      uint16_t rgb565 = (uint16_t)((r5 << 11) | (g6 << 5) | b5);
+      tx_buf[(i * 2) + 0] = (uint8_t)(rgb565 >> 8);
+      tx_buf[(i * 2) + 1] = (uint8_t)(rgb565 & 0xFF);
+    }
+
+    esp_err_t err = st7789_driver_write_bytes(s_spi, tx_buf, chunk_pixels * 2);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_vfs_spiffs_register failed: %s", esp_err_to_name(err));
-        return err;
+      ESP_LOGE(TAG, "present_ui_frame transmit failed: %s",
+               esp_err_to_name(err));
+      return err;
     }
 
-    size_t total = 0;
-    size_t used = 0;
-    err = esp_spiffs_info(nullptr, &total, &used);
-    if (err == ESP_OK) {
-        ESP_LOGI(TAG, "SPIFFS mounted. Total=%u Used=%u", (unsigned)total, (unsigned)used);
-    }
+    sent_pixels += chunk_pixels;
+  }
 
-    return ESP_OK;
+  return ESP_OK;
 }
 
-static esp_err_t open_frames(void)
-{
-    char path[CFG_MAX_PATH_LEN] = {0};
+static void numpad_presenter_task(void *arg) {
+  (void)arg;
 
-    s_frame_count = 0;
-    for (int i = 0; i < CFG_MAX_FRAMES; i++) {
-        snprintf(path, sizeof(path), "/spiffs/frame_%04d.bin", i);
-        FILE *f = fopen(path, "rb");
-        if (!f) {
-            break;
-        }
-        s_frames[s_frame_count++] = f;
+  ESP_ERROR_CHECK(st7789_driver_init(&s_spi));
+  ESP_ERROR_CHECK(encoder_driver_init());
+  ESP_ERROR_CHECK(matrix_driver_init(on_matrix_key));
+  matrix_model_init(&s_matrix);
+
+  bool gif_available = false;
+  if (init_spiffs() == ESP_OK && open_frames() == ESP_OK) {
+    gif_available = true;
+  } else {
+    ESP_LOGW(TAG, "GIF playback not available. Check SPIFFS frames.");
+  }
+
+  uint8_t *ui_framebuffer =
+      (uint8_t *)heap_caps_malloc(CFG_UI_PIXELS, MALLOC_CAP_8BIT);
+  if (!ui_framebuffer) {
+    ESP_LOGE(TAG, "UI framebuffer allocation failed (need=%u)",
+             (unsigned)CFG_UI_PIXELS);
+    vTaskDelete(nullptr);
+    return;
+  }
+
+  uint8_t *dma_bufs[CFG_PIPELINE_DEPTH] = {0};
+  for (int i = 0; i < CFG_PIPELINE_DEPTH; i++) {
+    dma_bufs[i] = (uint8_t *)heap_caps_malloc(CFG_CHUNK_SIZE, MALLOC_CAP_DMA);
+    if (!dma_bufs[i]) {
+      ESP_LOGE(TAG, "DMA buffer allocation failed at %d", i);
+      vTaskDelete(nullptr);
+      return;
     }
+  }
 
-    if (s_frame_count == 0) {
-        ESP_LOGW(TAG, "No frames found in /spiffs");
-        return ESP_ERR_NOT_FOUND;
-    }
+  encoder_model_t encoder = {};
+  encoder_model_init(&encoder);
 
-    ESP_LOGI(TAG, "Opened %d frame files", s_frame_count);
-    return ESP_OK;
-}
+  display_model_t display = {};
+  display_model_init(&display);
 
-static esp_err_t stream_frame_dma(FILE *f, uint8_t **bufs)
-{
-    spi_transaction_t trans[CFG_PIPELINE_DEPTH] = {};
-    spi_transaction_t *ret_t = nullptr;
+  /* s_comm es variable estatica compartida con on_matrix_key */
+  esp_err_t comm_init = communication_model_init(&s_comm);
+  if (comm_init == ESP_OK) {
+    ESP_LOGI(TAG, "BLE HID listo (menu BT para pairing)");
+  } else if (comm_init == ESP_ERR_NOT_SUPPORTED) {
+    ESP_LOGI(TAG, "BLE HID no habilitado en sdkconfig");
+  } else {
+    ESP_LOGW(TAG, "BLE HID no disponible: %s", esp_err_to_name(comm_init));
+  }
 
-    size_t sent = 0;
-    int in_flight = 0;
+  bool redraw = true;
+  int frame_index = 0;
+  int frames_shown = 0;
+  int64_t fps_t0 = esp_timer_get_time();
 
-    size_t current_len = fread(bufs[0], 1, CFG_CHUNK_SIZE, f);
-    int current_idx = 0;
-    if (current_len == 0) {
-        return ESP_FAIL;
-    }
+  while (true) {
+    communication_model_process(&s_comm);
 
-    st7789_driver_set_window(s_spi, 0, 0, CFG_LCD_WIDTH - 1, CFG_LCD_HEIGHT - 1);
+    /* Escaneo de matriz de teclado */
+    matrix_driver_scan();
 
-    while (current_len > 0) {
-        memset(&trans[current_idx], 0, sizeof(spi_transaction_t));
-        trans[current_idx].length = current_len * 8;
-        trans[current_idx].tx_buffer = bufs[current_idx];
+    encoder_input_event_t input = encoder_model_poll(&encoder);
 
-        esp_err_t qret = spi_device_queue_trans(s_spi, &trans[current_idx], portMAX_DELAY);
-        if (qret != ESP_OK) {
-            drain_pending_transactions();
-            ESP_LOGE(TAG, "queue_trans failed: %s", esp_err_to_name(qret));
-            return qret;
+    switch (display.screen) {
+    case DISPLAY_SCREEN_MENU:
+      if (input.step < 0) {
+        display_model_menu_prev(&display);
+        redraw = true;
+      }
+      if (input.step > 0) {
+        display_model_menu_next(&display);
+        redraw = true;
+      }
+      if (input.pressed) {
+        menu_item_t selected = display_model_selected_item(&display);
+        if (selected == MENU_ITEM_PLAY_GIF) {
+          display.screen =
+              gif_available ? DISPLAY_SCREEN_PLAY_GIF : DISPLAY_SCREEN_ERROR;
+        } else if (selected == MENU_ITEM_HID_CONFIG) {
+          display.screen = DISPLAY_SCREEN_HID_CONFIG;
+        } else if (selected == MENU_ITEM_BT_CONNECT) {
+          display.screen = DISPLAY_SCREEN_BT_CONNECT;
+        } else {
+          display.screen = DISPLAY_SCREEN_SYSTEM_INFO;
         }
-        in_flight++;
-        sent += current_len;
+        redraw = true;
+      }
 
-        int next_idx = (current_idx + 1) % CFG_PIPELINE_DEPTH;
-        size_t remaining = (sent < CFG_FRAME_BYTES) ? (CFG_FRAME_BYTES - sent) : 0;
-        size_t to_read = (remaining > CFG_CHUNK_SIZE) ? CFG_CHUNK_SIZE : remaining;
-        size_t next_len = 0;
+      if (redraw) {
+        display_view_render_menu(ui_framebuffer, &display.menu, gif_available);
+        ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
+        redraw = false;
+      }
+      vTaskDelay(ui_poll_delay_ticks());
+      break;
 
-        if (in_flight >= CFG_PIPELINE_DEPTH) {
-            esp_err_t gret = spi_device_get_trans_result(s_spi, &ret_t, portMAX_DELAY);
-            if (gret != ESP_OK) {
-                drain_pending_transactions();
-                ESP_LOGE(TAG, "get_trans_result failed: %s", esp_err_to_name(gret));
-                return gret;
-            }
-            in_flight--;
-        }
+    case DISPLAY_SCREEN_PLAY_GIF:
+      if (input.pressed) {
+        display.screen = DISPLAY_SCREEN_MENU;
+        redraw = true;
+        break;
+      }
 
-        if (to_read > 0) {
-            next_len = fread(bufs[next_idx], 1, to_read, f);
-        }
+      if (!gif_available || s_frame_count == 0) {
+        display.screen = DISPLAY_SCREEN_ERROR;
+        redraw = true;
+        break;
+      }
 
-        if (next_len == 0 && in_flight > 0) {
-            esp_err_t gret = spi_device_get_trans_result(s_spi, &ret_t, portMAX_DELAY);
-            if (gret != ESP_OK) {
-                drain_pending_transactions();
-                ESP_LOGE(TAG, "get_trans_result failed: %s", esp_err_to_name(gret));
-                return gret;
-            }
-            in_flight--;
-        }
+      {
+        int64_t start_us = esp_timer_get_time();
+        FILE *f = s_frames[frame_index];
+        rewind(f);
 
-        current_idx = next_idx;
-        current_len = next_len;
-    }
-
-    while (in_flight > 0) {
-        esp_err_t dret = spi_device_get_trans_result(s_spi, &ret_t, portMAX_DELAY);
-        if (dret != ESP_OK) {
-            drain_pending_transactions();
-            ESP_LOGE(TAG, "drain get_trans_result failed: %s", esp_err_to_name(dret));
-            return dret;
-        }
-        in_flight--;
-    }
-
-    return (sent == CFG_FRAME_BYTES) ? ESP_OK : ESP_FAIL;
-}
-
-static esp_err_t present_ui_frame(const uint8_t *framebuffer, uint8_t *tx_buf)
-{
-    st7789_driver_set_window(s_spi, 0, 0, CFG_LCD_WIDTH - 1, CFG_LCD_HEIGHT - 1);
-
-    size_t total_pixels = CFG_LCD_WIDTH * CFG_LCD_HEIGHT;
-    size_t sent_pixels = 0;
-    const size_t max_chunk_pixels = CFG_CHUNK_SIZE / 2;
-
-    while (sent_pixels < total_pixels) {
-        size_t chunk_pixels = total_pixels - sent_pixels;
-        if (chunk_pixels > max_chunk_pixels) {
-            chunk_pixels = max_chunk_pixels;
-        }
-
-        for (size_t i = 0; i < chunk_pixels; i++) {
-            uint8_t px = framebuffer[sent_pixels + i];
-
-            uint8_t r3 = (px >> 5) & 0x07;
-            uint8_t g3 = (px >> 2) & 0x07;
-            uint8_t b2 = px & 0x03;
-
-            uint8_t r5 = (uint8_t)((r3 << 2) | (r3 >> 1));
-            uint8_t g6 = (uint8_t)((g3 << 3) | g3);
-            uint8_t b5 = (uint8_t)((b2 << 3) | (b2 << 1) | (b2 >> 1));
-
-            uint16_t rgb565 = (uint16_t)((r5 << 11) | (g6 << 5) | b5);
-            tx_buf[(i * 2) + 0] = (uint8_t)(rgb565 >> 8);
-            tx_buf[(i * 2) + 1] = (uint8_t)(rgb565 & 0xFF);
-        }
-
-        esp_err_t err = st7789_driver_write_bytes(s_spi, tx_buf, chunk_pixels * 2);
+        esp_err_t err = stream_frame_dma(f, dma_bufs);
         if (err != ESP_OK) {
-            ESP_LOGE(TAG, "present_ui_frame transmit failed: %s", esp_err_to_name(err));
-            return err;
+          ESP_LOGW(TAG, "Invalid frame index: %d", frame_index);
+          frame_index = 0;
+          continue;
         }
 
-        sent_pixels += chunk_pixels;
+        frame_index = (frame_index + 1) % s_frame_count;
+        frames_shown++;
+
+        int64_t now_us = esp_timer_get_time();
+        if (now_us - fps_t0 >= 1000000) {
+          float fps = (frames_shown * 1000000.0f) / (float)(now_us - fps_t0);
+          ESP_LOGI(TAG, "GIF FPS: %.1f", fps);
+          frames_shown = 0;
+          fps_t0 = now_us;
+        }
+
+        int64_t elapsed_us = esp_timer_get_time() - start_us;
+        if (TARGET_FRAME_US > 0) {
+          int32_t wait_us = (int32_t)(TARGET_FRAME_US - elapsed_us);
+          if (wait_us > 0) {
+            ets_delay_us(wait_us);
+          }
+        } else {
+          vTaskDelay(pdMS_TO_TICKS(1));
+        }
+      }
+      break;
+
+    case DISPLAY_SCREEN_HID_CONFIG:
+      if (redraw) {
+        display_view_render_placeholder(ui_framebuffer, "CONFIG HID",
+                                        "PROXIMA ETAPA", "MAPEO Y MACROS");
+        ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
+        redraw = false;
+      }
+
+      if (input.pressed) {
+        display.screen = DISPLAY_SCREEN_MENU;
+        redraw = true;
+      }
+      vTaskDelay(ui_poll_delay_ticks());
+      break;
+
+    case DISPLAY_SCREEN_BT_CONNECT: {
+      bool bt_ready = communication_model_is_ready(&s_comm);
+      bool bt_pairing_enabled =
+          bt_ready && communication_model_is_pairing_enabled(&s_comm);
+      bool bt_connected = bt_ready && communication_model_is_connected(&s_comm);
+
+      if (redraw) {
+        display_view_render_bluetooth(ui_framebuffer, bt_ready,
+                                      bt_pairing_enabled, bt_connected);
+        ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
+        redraw = false;
+      }
+
+      if (input.pressed) {
+        if (!bt_ready || bt_connected) {
+          display.screen = DISPLAY_SCREEN_MENU;
+        } else {
+          communication_model_request_retry(&s_comm);
+        }
+        redraw = true;
+      }
+
+      if (input.step != 0 && !input.pressed) {
+        if (bt_ready && bt_connected) {
+          int step_count = (input.step > 0) ? input.step : -input.step;
+          int8_t wheel = (input.step > 0) ? 1 : -1;
+
+          for (int i = 0; i < step_count; i++) {
+            esp_err_t err = communication_model_send_scroll(&s_comm, wheel);
+            if (err != ESP_OK) {
+              ESP_LOGW(TAG, "HID scroll fallo: %s", esp_err_to_name(err));
+              break;
+            }
+          }
+        } else {
+          display.screen = DISPLAY_SCREEN_MENU;
+          redraw = true;
+        }
+      }
+
+      vTaskDelay(ui_poll_delay_ticks());
+      break;
     }
 
-    return ESP_OK;
+    case DISPLAY_SCREEN_SYSTEM_INFO:
+      if (redraw) {
+        display_view_render_system_info(ui_framebuffer, s_frame_count,
+                                        gif_available);
+        ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
+        redraw = false;
+      }
+      if (input.pressed) {
+        display.screen = DISPLAY_SCREEN_MENU;
+        redraw = true;
+      }
+      vTaskDelay(ui_poll_delay_ticks());
+      break;
+
+    case DISPLAY_SCREEN_ERROR:
+      if (redraw) {
+        display_view_render_placeholder(ui_framebuffer, "ERROR",
+                                        "NO HAY FRAMES", "EN /SPIFFS");
+        ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
+        redraw = false;
+      }
+      if (input.pressed) {
+        display.screen = DISPLAY_SCREEN_MENU;
+        redraw = true;
+      }
+      vTaskDelay(ui_poll_delay_ticks());
+      break;
+
+    default:
+      display.screen = DISPLAY_SCREEN_MENU;
+      redraw = true;
+      break;
+    }
+  }
 }
 
-static void numpad_presenter_task(void *arg)
-{
-    (void)arg;
-
-    ESP_ERROR_CHECK(st7789_driver_init(&s_spi));
-    ESP_ERROR_CHECK(encoder_driver_init());
-
-    bool gif_available = false;
-    if (init_spiffs() == ESP_OK && open_frames() == ESP_OK) {
-        gif_available = true;
-    } else {
-        ESP_LOGW(TAG, "GIF playback not available. Check SPIFFS frames.");
-    }
-
-    uint8_t *ui_framebuffer = (uint8_t *)heap_caps_malloc(CFG_UI_PIXELS, MALLOC_CAP_8BIT);
-    if (!ui_framebuffer) {
-        ESP_LOGE(TAG, "UI framebuffer allocation failed (need=%u)", (unsigned)CFG_UI_PIXELS);
-        vTaskDelete(nullptr);
-        return;
-    }
-
-    uint8_t *dma_bufs[CFG_PIPELINE_DEPTH] = {0};
-    for (int i = 0; i < CFG_PIPELINE_DEPTH; i++) {
-        dma_bufs[i] = (uint8_t *)heap_caps_malloc(CFG_CHUNK_SIZE, MALLOC_CAP_DMA);
-        if (!dma_bufs[i]) {
-            ESP_LOGE(TAG, "DMA buffer allocation failed at %d", i);
-            vTaskDelete(nullptr);
-            return;
-        }
-    }
-
-    encoder_model_t encoder = {};
-    encoder_model_init(&encoder);
-
-    display_model_t display = {};
-    display_model_init(&display);
-
-    communication_model_t comm = {};
-    esp_err_t comm_init = communication_model_init(&comm);
-    if (comm_init == ESP_OK) {
-        ESP_LOGI(TAG, "BLE HID listo (menu BT para pairing)");
-    } else if (comm_init == ESP_ERR_NOT_SUPPORTED) {
-        ESP_LOGI(TAG, "BLE HID no habilitado en sdkconfig");
-    } else {
-        ESP_LOGW(TAG, "BLE HID no disponible: %s", esp_err_to_name(comm_init));
-    }
-
-    bool redraw = true;
-    int frame_index = 0;
-    int frames_shown = 0;
-    int64_t fps_t0 = esp_timer_get_time();
-
-    while (true) {
-        communication_model_process(&comm);
-
-        encoder_input_event_t input = encoder_model_poll(&encoder);
-
-        switch (display.screen) {
-        case DISPLAY_SCREEN_MENU:
-            if (input.step < 0) {
-                display_model_menu_prev(&display);
-                redraw = true;
-            }
-            if (input.step > 0) {
-                display_model_menu_next(&display);
-                redraw = true;
-            }
-            if (input.pressed) {
-                menu_item_t selected = display_model_selected_item(&display);
-                if (selected == MENU_ITEM_PLAY_GIF) {
-                    display.screen = gif_available ? DISPLAY_SCREEN_PLAY_GIF : DISPLAY_SCREEN_ERROR;
-                } else if (selected == MENU_ITEM_HID_CONFIG) {
-                    display.screen = DISPLAY_SCREEN_HID_CONFIG;
-                } else if (selected == MENU_ITEM_BT_CONNECT) {
-                    display.screen = DISPLAY_SCREEN_BT_CONNECT;
-                } else {
-                    display.screen = DISPLAY_SCREEN_SYSTEM_INFO;
-                }
-                redraw = true;
-            }
-
-            if (redraw) {
-                display_view_render_menu(ui_framebuffer, &display.menu, gif_available);
-                ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
-                redraw = false;
-            }
-            vTaskDelay(ui_poll_delay_ticks());
-            break;
-
-        case DISPLAY_SCREEN_PLAY_GIF:
-            if (input.pressed) {
-                display.screen = DISPLAY_SCREEN_MENU;
-                redraw = true;
-                break;
-            }
-
-            if (!gif_available || s_frame_count == 0) {
-                display.screen = DISPLAY_SCREEN_ERROR;
-                redraw = true;
-                break;
-            }
-
-            {
-                int64_t start_us = esp_timer_get_time();
-                FILE *f = s_frames[frame_index];
-                rewind(f);
-
-                esp_err_t err = stream_frame_dma(f, dma_bufs);
-                if (err != ESP_OK) {
-                    ESP_LOGW(TAG, "Invalid frame index: %d", frame_index);
-                    frame_index = 0;
-                    continue;
-                }
-
-                frame_index = (frame_index + 1) % s_frame_count;
-                frames_shown++;
-
-                int64_t now_us = esp_timer_get_time();
-                if (now_us - fps_t0 >= 1000000) {
-                    float fps = (frames_shown * 1000000.0f) / (float)(now_us - fps_t0);
-                    ESP_LOGI(TAG, "GIF FPS: %.1f", fps);
-                    frames_shown = 0;
-                    fps_t0 = now_us;
-                }
-
-                int64_t elapsed_us = esp_timer_get_time() - start_us;
-                if (TARGET_FRAME_US > 0) {
-                    int32_t wait_us = (int32_t)(TARGET_FRAME_US - elapsed_us);
-                    if (wait_us > 0) {
-                        ets_delay_us(wait_us);
-                    }
-                } else {
-                    vTaskDelay(pdMS_TO_TICKS(1));
-                }
-            }
-            break;
-
-        case DISPLAY_SCREEN_HID_CONFIG:
-            if (redraw) {
-                display_view_render_placeholder(ui_framebuffer, "CONFIG HID", "PROXIMA ETAPA", "MAPEO Y MACROS");
-                ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
-                redraw = false;
-            }
-
-            if (input.pressed) {
-                display.screen = DISPLAY_SCREEN_MENU;
-                redraw = true;
-            }
-            vTaskDelay(ui_poll_delay_ticks());
-            break;
-
-        case DISPLAY_SCREEN_BT_CONNECT: {
-            bool bt_ready = communication_model_is_ready(&comm);
-            bool bt_pairing_enabled = bt_ready && communication_model_is_pairing_enabled(&comm);
-            bool bt_connected = bt_ready && communication_model_is_connected(&comm);
-
-            if (redraw) {
-                display_view_render_bluetooth(ui_framebuffer, bt_ready, bt_pairing_enabled, bt_connected);
-                ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
-                redraw = false;
-            }
-
-            if (input.pressed) {
-                if (!bt_ready || bt_connected) {
-                    display.screen = DISPLAY_SCREEN_MENU;
-                } else {
-                    communication_model_request_retry(&comm);
-                }
-                redraw = true;
-            }
-
-            if (input.step != 0 && !input.pressed) {
-                if (bt_ready && bt_connected) {
-                    int step_count = (input.step > 0) ? input.step : -input.step;
-                    int8_t wheel = (input.step > 0) ? 1 : -1;
-
-                    for (int i = 0; i < step_count; i++) {
-                        esp_err_t err = communication_model_send_scroll(&comm, wheel);
-                        if (err != ESP_OK) {
-                            ESP_LOGW(TAG, "HID scroll fallo: %s", esp_err_to_name(err));
-                            break;
-                        }
-                    }
-                } else {
-                    display.screen = DISPLAY_SCREEN_MENU;
-                    redraw = true;
-                }
-            }
-
-            vTaskDelay(ui_poll_delay_ticks());
-            break;
-        }
-
-        case DISPLAY_SCREEN_SYSTEM_INFO:
-            if (redraw) {
-                display_view_render_system_info(ui_framebuffer, s_frame_count, gif_available);
-                ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
-                redraw = false;
-            }
-            if (input.pressed) {
-                display.screen = DISPLAY_SCREEN_MENU;
-                redraw = true;
-            }
-            vTaskDelay(ui_poll_delay_ticks());
-            break;
-
-        case DISPLAY_SCREEN_ERROR:
-            if (redraw) {
-                display_view_render_placeholder(ui_framebuffer, "ERROR", "NO HAY FRAMES", "EN /SPIFFS");
-                ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
-                redraw = false;
-            }
-            if (input.pressed) {
-                display.screen = DISPLAY_SCREEN_MENU;
-                redraw = true;
-            }
-            vTaskDelay(ui_poll_delay_ticks());
-            break;
-
-        default:
-            display.screen = DISPLAY_SCREEN_MENU;
-            redraw = true;
-            break;
-        }
-    }
-}
-
-esp_err_t numpad_presenter_start(void)
-{
-    BaseType_t ok = xTaskCreate(numpad_presenter_task,
-                                "numpad_presenter",
-                                8192,
-                                nullptr,
-                                5,
-                                nullptr);
-    return (ok == pdPASS) ? ESP_OK : ESP_FAIL;
+esp_err_t numpad_presenter_start(void) {
+  BaseType_t ok = xTaskCreate(numpad_presenter_task, "numpad_presenter", 8192,
+                              nullptr, 5, nullptr);
+  return (ok == pdPASS) ? ESP_OK : ESP_FAIL;
 }
