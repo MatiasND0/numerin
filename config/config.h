@@ -78,3 +78,7 @@
 #define CFG_UI_INPUT_POLL_MS 4
 #define CFG_ENC_STEPS_PER_DETENT 4
 #define CFG_ENC_SW_DEBOUNCE_US 160000
+
+/* Key-repeat timing (microseconds) */
+#define CFG_KEY_REPEAT_DELAY_US 500000 /* 500 ms initial delay  */
+#define CFG_KEY_REPEAT_RATE_US 33000   /* ~30 Hz repeat rate    */

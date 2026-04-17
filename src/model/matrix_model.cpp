@@ -13,7 +13,7 @@ static const char *TAG = "matrix_model";
  *   scan_col 3 (GPIO9) -> col fisica 1  [/,  8,  5, 2, 0]
  */
 static const uint8_t k_default_keymap[CFG_MATRIX_ROWS][CFG_MATRIX_COLS] = {
-    {MATRIX_KEY_ESC, '-', '*', '/'},
+    {'=', '-', '*', '/'},
     {'7', '+', '9', '8'},
     {'4', MATRIX_KEY_ENTER, '6', '5'},
     {'1', MATRIX_KEY_ENTER, '3', '2'},
@@ -102,6 +102,9 @@ bool matrix_model_ascii_to_hid(uint8_t ascii_key, uint8_t *out_hid,
   case '/':
     *out_hid = 0x54;
     return true; /* KP_Slash   */
+  case '=':
+    *out_hid = 0x67;
+    return true;  /* KP_Equal   */
   case MATRIX_KEY_ENTER:
     *out_hid = 0x58;
     return true; /* KP_Enter */

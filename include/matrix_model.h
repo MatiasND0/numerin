@@ -28,6 +28,7 @@ extern "C" {
 #define MATRIX_KEY_ESC 0x1B
 #define MATRIX_KEY_ENTER 0x0D
 #define MATRIX_KEY_NONE 0x00
+#define MATRIX_KEY_EQUAL 0x3D
 
 typedef struct {
   /* Estado logico por tecla: true = presionada */

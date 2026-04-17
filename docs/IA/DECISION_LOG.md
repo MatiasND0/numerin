@@ -136,3 +136,25 @@ Todos los cambios de pines se reflejan en `config/config.h` y en `docs/README.md
 - Callback: `matrix_key_cb_t` invocado por el driver al confirmar cambio de estado.
 - `main.cpp` restaurado: se elimino el test temporal de GPIO y se reactivo `app_tasks_start()`.
 
+## 2026-04-14 - Key repeat y render inicial de menu
+
+### Key repeat (comportamiento de teclado estandar)
+
+- Se agrego `key_repeat_state_t` en `src/presenter/numpad_presenter.cpp`.
+- `on_matrix_key()` ahora, al presionar una tecla:
+  1. Envia el HID key inmediatamente (igual que antes).
+  2. Arma el estado de repeticion: delay inicial de 500 ms, luego tasa de ~30 Hz.
+- En cada ciclo del loop principal, despues de `matrix_driver_scan()`, se verifica si el timer vencio y si la tecla fisicamente sigue presionada (via `matrix_driver_is_pressed()`).
+- Al soltar la tecla el callback cancela el estado de repeticion.
+- Constantes nuevas en `config/config.h`:
+  - `CFG_KEY_REPEAT_DELAY_US` = 500000 us (500 ms)
+  - `CFG_KEY_REPEAT_RATE_US`  = 33000 us (~30 Hz)
+
+Motivo: comportamiento estandar de teclado fisico; sin esto las teclas no se repiten al mantenerlas pulsadas.
+
+### Render inicial del display
+
+- Se agrego un render explicito del menu (`display_view_render_menu` + `present_ui_frame`) en `numpad_presenter_task()` ANTES de entrar al bucle principal.
+- Esto garantiza que el display muestre contenido en cuanto termina la inicializacion de hardware, sin depender del primer ciclo del loop.
+
+Motivo: la pantalla permanecia negra en el arranque porque `communication_model_init()` puede tardar tiempo antes de que el loop corra la primera vez.

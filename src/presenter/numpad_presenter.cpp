@@ -32,24 +32,52 @@ static int s_frame_count = 0;
 static matrix_model_t s_matrix = {};
 static communication_model_t s_comm = {};
 
-/* Callback del driver de matriz: actualiza modelo y envia tecla HID. */
+/* Estado de repeticion de tecla (estilo teclado estandar) */
+typedef struct {
+  bool active;             /* Hay una tecla siendo trackeada */
+  uint8_t row, col;        /* Coordenada de la tecla */
+  uint8_t hid_kc, hid_mod; /* HID code cacheado */
+  int64_t next_fire_us;    /* Proximo instante de disparo */
+  bool in_delay_phase;     /* true = delay inicial, false = tasa repeat */
+} key_repeat_state_t;
+
+static key_repeat_state_t s_repeat = {};
+
+/* Callback del driver de matriz: actualiza modelo, envia tecla HID
+ * y gestiona el estado de repeticion. */
 static void on_matrix_key(uint8_t row, uint8_t col, bool pressed) {
   matrix_model_update(&s_matrix, row, col, pressed);
-  if (!pressed)
-    return;
 
-  uint8_t ascii_kc = matrix_model_get_keycode(&s_matrix, row, col);
-  if (ascii_kc == MATRIX_KEY_NONE)
-    return;
+  if (pressed) {
+    uint8_t ascii_kc = matrix_model_get_keycode(&s_matrix, row, col);
+    if (ascii_kc == MATRIX_KEY_NONE)
+      return;
 
-  uint8_t hid_kc = 0, hid_mod = 0;
-  if (!matrix_model_ascii_to_hid(ascii_kc, &hid_kc, &hid_mod))
-    return;
+    uint8_t hid_kc = 0, hid_mod = 0;
+    if (!matrix_model_ascii_to_hid(ascii_kc, &hid_kc, &hid_mod))
+      return;
 
-  esp_err_t err = communication_model_send_key(&s_comm, hid_kc, hid_mod);
-  if (err != ESP_OK && err != ESP_ERR_INVALID_STATE &&
-      err != ESP_ERR_NOT_SUPPORTED) {
-    ESP_LOGW(TAG, "send_key err: %s", esp_err_to_name(err));
+    /* Enviar el primer evento inmediatamente */
+    esp_err_t err = communication_model_send_key(&s_comm, hid_kc, hid_mod);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE &&
+        err != ESP_ERR_NOT_SUPPORTED) {
+      ESP_LOGW(TAG, "send_key err: %s", esp_err_to_name(err));
+    }
+
+    /* Armar estado de repeticion */
+    s_repeat.active = true;
+    s_repeat.row = row;
+    s_repeat.col = col;
+    s_repeat.hid_kc = hid_kc;
+    s_repeat.hid_mod = hid_mod;
+    s_repeat.in_delay_phase = true;
+    s_repeat.next_fire_us = esp_timer_get_time() + CFG_KEY_REPEAT_DELAY_US;
+
+  } else {
+    /* Cancelar repeticion si se suelta la tecla activa */
+    if (s_repeat.active && s_repeat.row == row && s_repeat.col == col) {
+      s_repeat.active = false;
+    }
   }
 }
 
@@ -286,6 +314,12 @@ static void numpad_presenter_task(void *arg) {
   int frames_shown = 0;
   int64_t fps_t0 = esp_timer_get_time();
 
+  /* Dibujar menu inicial antes de entrar al loop para que el display
+   * muestre contenido en cuanto termina la init de hardware. */
+  display_view_render_menu(ui_framebuffer, &display.menu, gif_available);
+  present_ui_frame(ui_framebuffer, dma_bufs[0]);
+  redraw = false;
+
   while (true) {
     communication_model_process(&s_comm);
 
@@ -303,6 +337,28 @@ static void numpad_presenter_task(void *arg) {
 
     /* Escaneo de matriz de teclado */
     matrix_driver_scan();
+
+    /* Key repeat: disparar si la tecla sigue pulsada y vencio el timer */
+    if (s_repeat.active) {
+      if (!matrix_driver_is_pressed(s_repeat.row, s_repeat.col)) {
+        /* La tecla fue soltada entre callbacks (seguridad) */
+        s_repeat.active = false;
+      } else {
+        int64_t now_us = esp_timer_get_time();
+        if (now_us >= s_repeat.next_fire_us) {
+          esp_err_t err = communication_model_send_key(&s_comm, s_repeat.hid_kc,
+                                                       s_repeat.hid_mod);
+          if (err != ESP_OK && err != ESP_ERR_INVALID_STATE &&
+              err != ESP_ERR_NOT_SUPPORTED) {
+            ESP_LOGW(TAG, "repeat send_key err: %s", esp_err_to_name(err));
+          }
+          if (s_repeat.in_delay_phase) {
+            s_repeat.in_delay_phase = false;
+          }
+          s_repeat.next_fire_us = now_us + CFG_KEY_REPEAT_RATE_US;
+        }
+      }
+    }
 
     encoder_input_event_t input = encoder_model_poll(&encoder);
 
