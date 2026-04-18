@@ -26,23 +26,23 @@
 #define CFG_MATRIX_DEBOUNCE_MS 10
 
 /* Filas: GPIO 2 ... 6 */
-#define CFG_PIN_MAT_ROW0 2
-#define CFG_PIN_MAT_ROW1 3
-#define CFG_PIN_MAT_ROW2 4
-#define CFG_PIN_MAT_ROW3 5
-#define CFG_PIN_MAT_ROW4 6
+#define CFG_PIN_MAT_ROW0 1
+#define CFG_PIN_MAT_ROW1 2
+#define CFG_PIN_MAT_ROW2 3
+#define CFG_PIN_MAT_ROW3 4
+#define CFG_PIN_MAT_ROW4 5
 
 /* Columnas: GPIO 1, 7, 8, 9 */
-#define CFG_PIN_MAT_COL0 1
+#define CFG_PIN_MAT_COL0 9
 #define CFG_PIN_MAT_COL1 7
 #define CFG_PIN_MAT_COL2 8
-#define CFG_PIN_MAT_COL3 9
+#define CFG_PIN_MAT_COL3 6
 
 #else
 #define CFG_PIN_MOSI 23
 #define CFG_PIN_CLK 18
 #define CFG_PIN_DC 2
-#define CFG_PIN_RST 5
+#define CFG_PIN_RST 10
 #define CFG_PIN_BL 15
 
 #define CFG_PIN_ENC_A 32
@@ -82,3 +82,6 @@
 /* Key-repeat timing (microseconds) */
 #define CFG_KEY_REPEAT_DELAY_US 500000 /* 500 ms initial delay  */
 #define CFG_KEY_REPEAT_RATE_US 33000   /* ~30 Hz repeat rate    */
+/* Power management: timeout para deep sleep cuando USB se desconecta (ms) */
+#define CFG_USB_SLEEP_DELAY_MS 5000 /* 5 segundos tras desconexion USB */
+#define CFG_USB_IDLE_TIMEOUT_US (CFG_USB_SLEEP_DELAY_MS * 1000LL)

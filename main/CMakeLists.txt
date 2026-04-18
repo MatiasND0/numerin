@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "main.cpp"
         "tasks.cpp"
+        "lvgl_port.c"
         "../src/drivers/encoder_driver.cpp"
         "../src/drivers/matrix_driver.cpp"
         "../src/drivers/st7789_driver.cpp"
@@ -9,19 +10,19 @@ idf_component_register(
         "../src/drivers/usb_hid_driver.cpp"
         "../src/drivers/hid_ble.c"
         "../src/drivers/led_driver.cpp"
-        "../src/model/encoder_model.cpp"
-        "../src/model/matrix_model.cpp"
-        "../src/model/display_model.cpp"
+        "../src/drivers/power_manager.cpp"
         "../src/model/communication_model.cpp"
+        "../src/model/display_model.cpp"
+        "../src/model/encoder_model.cpp"
         "../src/model/led_model.cpp"
-        "../src/view/display_view.cpp"
-        "../src/view/led_view.cpp"
+        "../src/model/matrix_model.cpp"
         "../src/presenter/numpad_presenter.cpp"
         "../src/presenter/communication_presenter.cpp"
+        "../src/view/display_view.cpp"
+        "../src/view/led_view.cpp"
     INCLUDE_DIRS
-        "."
-        "../config"
         "../include"
+        "../config"
     REQUIRES
         bt
         esp_hid

@@ -13,11 +13,11 @@ static const char *TAG = "matrix_model";
  *   scan_col 3 (GPIO9) -> col fisica 1  [/,  8,  5, 2, 0]
  */
 static const uint8_t k_default_keymap[CFG_MATRIX_ROWS][CFG_MATRIX_COLS] = {
-    {'=', '-', '*', '/'},
-    {'7', '+', '9', '8'},
-    {'4', MATRIX_KEY_ENTER, '6', '5'},
-    {'1', MATRIX_KEY_ENTER, '3', '2'},
-    {'0', MATRIX_KEY_ENTER, '.', '0'},
+    {'/', '=', '*', '-'},
+    {'8', '7', '9', '+'},
+    {'5', '4', '6', MATRIX_KEY_ENTER},
+    {'2', '1', '3', '2'},
+    {'0', '0', '.', '0'},
 };
 
 void matrix_model_init(matrix_model_t *model) {

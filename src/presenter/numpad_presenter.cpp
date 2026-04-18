@@ -19,6 +19,7 @@
 #include "led_driver.h"
 #include "matrix_driver.h"
 #include "matrix_model.h"
+#include "power_manager.h"
 #include "rom/ets_sys.h"
 #include "st7789_driver.h"
 
@@ -31,6 +32,7 @@ static int s_frame_count = 0;
 
 static matrix_model_t s_matrix = {};
 static communication_model_t s_comm = {};
+static power_manager_t s_power_mgr = {};
 
 /* Estado de repeticion de tecla (estilo teclado estandar) */
 typedef struct {
@@ -309,6 +311,15 @@ static void numpad_presenter_task(void *arg) {
     ESP_LOGW(TAG, "BLE HID no disponible: %s", esp_err_to_name(comm_init));
   }
 
+  /* Inicializar power manager para deteccion de USB */
+  esp_err_t power_init = power_manager_init(&s_power_mgr);
+  if (power_init == ESP_OK) {
+    ESP_LOGI(TAG, "Power manager inicializado. Sleep timeout: %ld ms",
+             CFG_USB_SLEEP_DELAY_MS);
+  } else {
+    ESP_LOGW(TAG, "Power manager init fallo: %s", esp_err_to_name(power_init));
+  }
+
   bool redraw = true;
   int frame_index = 0;
   int frames_shown = 0;
@@ -322,6 +333,10 @@ static void numpad_presenter_task(void *arg) {
 
   while (true) {
     communication_model_process(&s_comm);
+
+    /* Procesar power manager: detectar desconexion USB y deep sleep */
+    bool usb_connected = s_comm.usb_connected;
+    power_manager_process(&s_power_mgr, usb_connected);
 
     /* LED RGB: indicar modo de transporte */
     communication_transport_t transport =
