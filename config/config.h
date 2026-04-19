@@ -6,9 +6,9 @@
 #if CONFIG_IDF_TARGET_ESP32S3
 #define CFG_PIN_MOSI 11
 #define CFG_PIN_CLK 12
-#define CFG_PIN_DC 10
-#define CFG_PIN_RST 17 /* Reasignado: GPIO19/20 reservados para USB D-/D+ */
-#define CFG_PIN_BL 13
+#define CFG_PIN_DC 13
+#define CFG_PIN_RST 10
+#define CFG_PIN_BL 16
 
 #define CFG_PIN_ENC_A                                                          \
   14 /* Reasignado: era GPIO4 (conflicto con ROW2 de matriz) */

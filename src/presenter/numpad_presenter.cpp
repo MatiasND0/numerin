@@ -23,6 +23,8 @@
 #include "rom/ets_sys.h"
 #include "st7789_driver.h"
 
+#include <stdlib.h>
+
 static const char *TAG = "numpad_presenter";
 static constexpr int TARGET_FRAME_US = 0;
 
@@ -33,6 +35,10 @@ static int s_frame_count = 0;
 static matrix_model_t s_matrix = {};
 static communication_model_t s_comm = {};
 static power_manager_t s_power_mgr = {};
+static display_model_t *s_ui_display = nullptr;
+static bool *s_ui_redraw = nullptr;
+static bool s_gif_available = false;
+static volatile bool s_ui_action_pending = false;
 
 /* Estado de repeticion de tecla (estilo teclado estandar) */
 typedef struct {
@@ -45,6 +51,151 @@ typedef struct {
 
 static key_repeat_state_t s_repeat = {};
 
+typedef struct {
+  char expr[32];
+  size_t expr_len;
+  char result[32];
+  bool has_error;
+} calculator_state_t;
+
+static calculator_state_t s_calc = {};
+
+static void calc_reset(calculator_state_t *calc) {
+  if (!calc)
+    return;
+  calc->expr[0] = '\0';
+  calc->expr_len = 0;
+  snprintf(calc->result, sizeof(calc->result), "0");
+  calc->has_error = false;
+}
+
+static bool calc_append_char(calculator_state_t *calc, char ch) {
+  if (!calc)
+    return false;
+  if (calc->expr_len + 1 >= sizeof(calc->expr))
+    return false;
+  calc->expr[calc->expr_len++] = ch;
+  calc->expr[calc->expr_len] = '\0';
+  return true;
+}
+
+static bool calc_eval_expr(const char *expr, double *out_value) {
+  if (!expr || !*expr || !out_value)
+    return false;
+
+  char *end = nullptr;
+  double lhs = strtod(expr, &end);
+  if (end == expr)
+    return false;
+
+  while (*end == ' ')
+    end++;
+  if (*end == '\0') {
+    *out_value = lhs;
+    return true;
+  }
+
+  char op = *end++;
+  if (!(op == '+' || op == '-' || op == '*' || op == '/'))
+    return false;
+
+  while (*end == ' ')
+    end++;
+  char *rhs_end = nullptr;
+  double rhs = strtod(end, &rhs_end);
+  if (rhs_end == end)
+    return false;
+  while (*rhs_end == ' ')
+    rhs_end++;
+  if (*rhs_end != '\0')
+    return false;
+
+  if (op == '+')
+    *out_value = lhs + rhs;
+  else if (op == '-')
+    *out_value = lhs - rhs;
+  else if (op == '*')
+    *out_value = lhs * rhs;
+  else {
+    if (rhs == 0.0)
+      return false;
+    *out_value = lhs / rhs;
+  }
+  return true;
+}
+
+static void calc_compute(calculator_state_t *calc) {
+  if (!calc)
+    return;
+
+  double value = 0.0;
+  if (!calc_eval_expr(calc->expr, &value)) {
+    calc->has_error = true;
+    snprintf(calc->result, sizeof(calc->result), "ERROR");
+    return;
+  }
+
+  calc->has_error = false;
+  snprintf(calc->result, sizeof(calc->result), "%.6g", value);
+}
+
+static bool calc_handle_key(calculator_state_t *calc, uint8_t ascii_kc) {
+  if (!calc)
+    return false;
+
+  if ((ascii_kc >= '0' && ascii_kc <= '9') || ascii_kc == '.' ||
+      ascii_kc == '+' || ascii_kc == '-' || ascii_kc == '*' ||
+      ascii_kc == '/') {
+    bool ok = calc_append_char(calc, (char)ascii_kc);
+    if (ok)
+      calc->has_error = false;
+    return ok;
+  }
+
+  if (ascii_kc == MATRIX_KEY_ENTER) {
+    calc_compute(calc);
+    return true;
+  }
+
+  if (ascii_kc == '=') {
+    calc_reset(calc);
+    return true;
+  }
+
+  return false;
+}
+
+static void trigger_ui_action_press(void) {
+  if (!s_ui_display || !s_ui_redraw)
+    return;
+
+  switch (s_ui_display->screen) {
+  case DISPLAY_SCREEN_MENU: {
+    menu_item_t selected = display_model_selected_item(s_ui_display);
+    if (selected == MENU_ITEM_PLAY_GIF) {
+      s_ui_display->screen =
+          s_gif_available ? DISPLAY_SCREEN_PLAY_GIF : DISPLAY_SCREEN_ERROR;
+    } else {
+      s_ui_display->screen = DISPLAY_SCREEN_CALCULATOR;
+    }
+    *s_ui_redraw = true;
+    break;
+  }
+
+  case DISPLAY_SCREEN_PLAY_GIF:
+  case DISPLAY_SCREEN_CALCULATOR:
+  case DISPLAY_SCREEN_ERROR:
+    s_ui_display->screen = DISPLAY_SCREEN_MENU;
+    *s_ui_redraw = true;
+    break;
+
+  default:
+    s_ui_display->screen = DISPLAY_SCREEN_MENU;
+    *s_ui_redraw = true;
+    break;
+  }
+}
+
 /* Callback del driver de matriz: actualiza modelo, envia tecla HID
  * y gestiona el estado de repeticion. */
 static void on_matrix_key(uint8_t row, uint8_t col, bool pressed) {
@@ -54,6 +205,20 @@ static void on_matrix_key(uint8_t row, uint8_t col, bool pressed) {
     uint8_t ascii_kc = matrix_model_get_keycode(&s_matrix, row, col);
     if (ascii_kc == MATRIX_KEY_NONE)
       return;
+
+    if (ascii_kc == MATRIX_KEY_ACTION) {
+      ESP_LOGI(TAG, "MATRIX_ACTION press row=%u col=%u", (unsigned)row,
+               (unsigned)col);
+      s_ui_action_pending = true;
+      return;
+    }
+
+    if (s_ui_display && s_ui_display->screen == DISPLAY_SCREEN_CALCULATOR) {
+      if (calc_handle_key(&s_calc, ascii_kc) && s_ui_redraw) {
+        *s_ui_redraw = true;
+      }
+      return;
+    }
 
     uint8_t hid_kc = 0, hid_mod = 0;
     if (!matrix_model_ascii_to_hid(ascii_kc, &hid_kc, &hid_mod))
@@ -300,6 +465,7 @@ static void numpad_presenter_task(void *arg) {
 
   display_model_t display = {};
   display_model_init(&display);
+  calc_reset(&s_calc);
 
   /* s_comm es variable estatica compartida con on_matrix_key */
   esp_err_t comm_init = communication_model_init(&s_comm);
@@ -321,6 +487,10 @@ static void numpad_presenter_task(void *arg) {
   }
 
   bool redraw = true;
+  s_ui_display = &display;
+  s_ui_redraw = &redraw;
+  s_gif_available = gif_available;
+
   int frame_index = 0;
   int frames_shown = 0;
   int64_t fps_t0 = esp_timer_get_time();
@@ -353,6 +523,11 @@ static void numpad_presenter_task(void *arg) {
     /* Escaneo de matriz de teclado */
     matrix_driver_scan();
 
+    if (s_ui_action_pending) {
+      s_ui_action_pending = false;
+      trigger_ui_action_press();
+    }
+
     /* Key repeat: disparar si la tecla sigue pulsada y vencio el timer */
     if (s_repeat.active) {
       if (!matrix_driver_is_pressed(s_repeat.row, s_repeat.col)) {
@@ -376,6 +551,10 @@ static void numpad_presenter_task(void *arg) {
     }
 
     encoder_input_event_t input = encoder_model_poll(&encoder);
+    if (input.pressed) {
+      ESP_LOGI(TAG, "ENCODER_SW press");
+      s_ui_action_pending = true;
+    }
 
     switch (display.screen) {
     case DISPLAY_SCREEN_MENU:
@@ -385,20 +564,6 @@ static void numpad_presenter_task(void *arg) {
       }
       if (input.step > 0) {
         display_model_menu_next(&display);
-        redraw = true;
-      }
-      if (input.pressed) {
-        menu_item_t selected = display_model_selected_item(&display);
-        if (selected == MENU_ITEM_PLAY_GIF) {
-          display.screen =
-              gif_available ? DISPLAY_SCREEN_PLAY_GIF : DISPLAY_SCREEN_ERROR;
-        } else if (selected == MENU_ITEM_HID_CONFIG) {
-          display.screen = DISPLAY_SCREEN_HID_CONFIG;
-        } else if (selected == MENU_ITEM_BT_CONNECT) {
-          display.screen = DISPLAY_SCREEN_BT_CONNECT;
-        } else {
-          display.screen = DISPLAY_SCREEN_SYSTEM_INFO;
-        }
         redraw = true;
       }
 
@@ -411,12 +576,6 @@ static void numpad_presenter_task(void *arg) {
       break;
 
     case DISPLAY_SCREEN_PLAY_GIF:
-      if (input.pressed) {
-        display.screen = DISPLAY_SCREEN_MENU;
-        redraw = true;
-        break;
-      }
-
       if (!gif_available || s_frame_count == 0) {
         display.screen = DISPLAY_SCREEN_ERROR;
         redraw = true;
@@ -458,75 +617,12 @@ static void numpad_presenter_task(void *arg) {
       }
       break;
 
-    case DISPLAY_SCREEN_HID_CONFIG:
+    case DISPLAY_SCREEN_CALCULATOR:
       if (redraw) {
-        display_view_render_placeholder(ui_framebuffer, "CONFIG HID",
-                                        "PROXIMA ETAPA", "MAPEO Y MACROS");
+        display_view_render_calculator(ui_framebuffer, s_calc.expr,
+                                       s_calc.result, s_calc.has_error);
         ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
         redraw = false;
-      }
-
-      if (input.pressed) {
-        display.screen = DISPLAY_SCREEN_MENU;
-        redraw = true;
-      }
-      vTaskDelay(ui_poll_delay_ticks());
-      break;
-
-    case DISPLAY_SCREEN_BT_CONNECT: {
-      bool bt_ready = communication_model_is_ready(&s_comm);
-      bool bt_pairing_enabled =
-          bt_ready && communication_model_is_pairing_enabled(&s_comm);
-      bool bt_connected = bt_ready && communication_model_is_connected(&s_comm);
-
-      if (redraw) {
-        display_view_render_bluetooth(ui_framebuffer, bt_ready,
-                                      bt_pairing_enabled, bt_connected);
-        ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
-        redraw = false;
-      }
-
-      if (input.pressed) {
-        if (!bt_ready || bt_connected) {
-          display.screen = DISPLAY_SCREEN_MENU;
-        } else {
-          communication_model_request_retry(&s_comm);
-        }
-        redraw = true;
-      }
-
-      if (input.step != 0 && !input.pressed) {
-        if (bt_ready && bt_connected) {
-          int step_count = (input.step > 0) ? input.step : -input.step;
-          int8_t wheel = (input.step > 0) ? 1 : -1;
-
-          for (int i = 0; i < step_count; i++) {
-            esp_err_t err = communication_model_send_scroll(&s_comm, wheel);
-            if (err != ESP_OK) {
-              ESP_LOGW(TAG, "HID scroll fallo: %s", esp_err_to_name(err));
-              break;
-            }
-          }
-        } else {
-          display.screen = DISPLAY_SCREEN_MENU;
-          redraw = true;
-        }
-      }
-
-      vTaskDelay(ui_poll_delay_ticks());
-      break;
-    }
-
-    case DISPLAY_SCREEN_SYSTEM_INFO:
-      if (redraw) {
-        display_view_render_system_info(ui_framebuffer, s_frame_count,
-                                        gif_available);
-        ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
-        redraw = false;
-      }
-      if (input.pressed) {
-        display.screen = DISPLAY_SCREEN_MENU;
-        redraw = true;
       }
       vTaskDelay(ui_poll_delay_ticks());
       break;
@@ -537,10 +633,6 @@ static void numpad_presenter_task(void *arg) {
                                         "NO HAY FRAMES", "EN /SPIFFS");
         ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
         redraw = false;
-      }
-      if (input.pressed) {
-        display.screen = DISPLAY_SCREEN_MENU;
-        redraw = true;
       }
       vTaskDelay(ui_poll_delay_ticks());
       break;

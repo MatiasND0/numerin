@@ -185,9 +185,7 @@ void display_view_render_menu(uint8_t *framebuffer, const menu_model_t *menu, bo
 {
     static const char *options[MENU_ITEM_COUNT] = {
         "REPRODUCIR GIF",
-        "CONFIG HID",
-        "CONEXION BT",
-        "INFO SISTEMA",
+        "CALCULADORA",
     };
 
     const uint8_t bg = rgb332(12, 18, 26);
@@ -202,8 +200,8 @@ void display_view_render_menu(uint8_t *framebuffer, const menu_model_t *menu, bo
     fill_screen(framebuffer, bg);
     fill_rect(framebuffer, 0, 0, UI_WIDTH, 42, top);
 
-    draw_text_center(framebuffer, 8, "MENU BASICO", normal_text, 3);
-    draw_text_center(framebuffer, 30, "TECLADO HID", rgb332(200, 222, 250), 1);
+    draw_text_center(framebuffer, 8, "MENU", normal_text, 3);
+    draw_text_center(framebuffer, 30, "GIF + CALCULADORA", rgb332(200, 222, 250), 1);
 
     const int card_h = 40;
     const int gap = 8;
@@ -303,4 +301,35 @@ void display_view_render_placeholder(uint8_t *framebuffer, const char *title, co
     draw_text(framebuffer, 22, 84, line1 ? line1 : "", text, 2);
     draw_text(framebuffer, 22, 122, line2 ? line2 : "", text, 2);
     draw_text(framebuffer, 22, 200, "SELECT VOLVER", rgb332(233, 214, 184), 2);
+}
+
+void display_view_render_calculator(uint8_t *framebuffer, const char *expr, const char *result, bool has_error)
+{
+    const uint8_t bg = rgb332(10, 18, 14);
+    const uint8_t top = rgb332(22, 68, 50);
+    const uint8_t panel = rgb332(20, 34, 28);
+    const uint8_t border = rgb332(56, 92, 76);
+    const uint8_t text = rgb332(238, 248, 242);
+    const uint8_t err = rgb332(252, 118, 118);
+    const uint8_t ok = rgb332(152, 230, 174);
+
+    fill_screen(framebuffer, bg);
+    fill_rect(framebuffer, 0, 0, UI_WIDTH, 42, top);
+
+    draw_text_center(framebuffer, 10, "CALCULADORA", text, 3);
+
+    fill_rect(framebuffer, 10, 52, 220, 56, panel);
+    rect_outline(framebuffer, 10, 52, 220, 56, border);
+    draw_text(framebuffer, 16, 60, "EXPR:", rgb332(188, 220, 202), 1);
+    draw_text(framebuffer, 16, 78, (expr && expr[0]) ? expr : "0", text, 2);
+
+    fill_rect(framebuffer, 10, 118, 220, 50, panel);
+    rect_outline(framebuffer, 10, 118, 220, 50, border);
+    draw_text(framebuffer, 16, 126, "RESULT:", rgb332(188, 220, 202), 1);
+    draw_text(framebuffer, 16, 142, (result && result[0]) ? result : "-", has_error ? err : ok, 2);
+
+    draw_text(framebuffer, 12, 178, "MATRIZ: DIGITOS + - * /", rgb332(180, 204, 190), 1);
+    draw_text(framebuffer, 12, 192, "ENTER CALCULA", rgb332(180, 204, 190), 1);
+    draw_text(framebuffer, 12, 206, "= LIMPIA", rgb332(180, 204, 190), 1);
+    draw_text(framebuffer, 12, 220, "SELECT VOLVER", rgb332(214, 230, 220), 1);
 }
