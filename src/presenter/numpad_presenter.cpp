@@ -52,108 +52,191 @@ typedef struct {
 static key_repeat_state_t s_repeat = {};
 
 typedef struct {
-  char expr[32];
-  size_t expr_len;
-  char result[32];
+  char entry[24];
+  size_t entry_len;
+  double stack[8];
+  size_t depth;
+  char entry_view[24];
+  char stack_view[3][24];
   bool has_error;
 } calculator_state_t;
 
 static calculator_state_t s_calc = {};
 
+static void calc_format_number(double value, char *out, size_t out_len) {
+  if (!out || out_len == 0)
+    return;
+  snprintf(out, out_len, "%.6g", value);
+}
+
+static void calc_refresh_view(calculator_state_t *calc) {
+  if (!calc)
+    return;
+
+  for (int i = 0; i < 3; i++) {
+    calc->stack_view[i][0] = '\0';
+  }
+
+  /* S1 es el tope (ultimo valor pusheado), luego S2 y S3. */
+  for (int i = 0; i < 3; i++) {
+    int idx = (int)calc->depth - 1 - i;
+    if (idx >= 0 && idx < (int)calc->depth) {
+      calc_format_number(calc->stack[idx], calc->stack_view[i],
+                         sizeof(calc->stack_view[i]));
+    }
+  }
+
+  if (calc->entry_len > 0) {
+    snprintf(calc->entry_view, sizeof(calc->entry_view), "%s", calc->entry);
+  } else if (calc->entry_view[0] == '\0') {
+    snprintf(calc->entry_view, sizeof(calc->entry_view), "0");
+  }
+}
+
 static void calc_reset(calculator_state_t *calc) {
   if (!calc)
     return;
-  calc->expr[0] = '\0';
-  calc->expr_len = 0;
-  snprintf(calc->result, sizeof(calc->result), "0");
+  calc->entry[0] = '\0';
+  calc->entry_len = 0;
+  calc->depth = 0;
   calc->has_error = false;
+  calc_refresh_view(calc);
 }
 
 static bool calc_append_char(calculator_state_t *calc, char ch) {
   if (!calc)
     return false;
-  if (calc->expr_len + 1 >= sizeof(calc->expr))
+
+  if (ch == '.') {
+    for (size_t i = 0; i < calc->entry_len; i++) {
+      if (calc->entry[i] == '.')
+        return true;
+    }
+  }
+
+  if (calc->entry_len + 1 >= sizeof(calc->entry))
     return false;
-  calc->expr[calc->expr_len++] = ch;
-  calc->expr[calc->expr_len] = '\0';
+  calc->entry[calc->entry_len++] = ch;
+  calc->entry[calc->entry_len] = '\0';
   return true;
 }
 
-static bool calc_eval_expr(const char *expr, double *out_value) {
-  if (!expr || !*expr || !out_value)
+static bool calc_push(calculator_state_t *calc, double value) {
+  if (!calc)
     return false;
-
-  char *end = nullptr;
-  double lhs = strtod(expr, &end);
-  if (end == expr)
-    return false;
-
-  while (*end == ' ')
-    end++;
-  if (*end == '\0') {
-    *out_value = lhs;
+  if (calc->depth < (sizeof(calc->stack) / sizeof(calc->stack[0]))) {
+    calc->stack[calc->depth++] = value;
     return true;
   }
 
-  char op = *end++;
-  if (!(op == '+' || op == '-' || op == '*' || op == '/'))
-    return false;
-
-  while (*end == ' ')
-    end++;
-  char *rhs_end = nullptr;
-  double rhs = strtod(end, &rhs_end);
-  if (rhs_end == end)
-    return false;
-  while (*rhs_end == ' ')
-    rhs_end++;
-  if (*rhs_end != '\0')
-    return false;
-
-  if (op == '+')
-    *out_value = lhs + rhs;
-  else if (op == '-')
-    *out_value = lhs - rhs;
-  else if (op == '*')
-    *out_value = lhs * rhs;
-  else {
-    if (rhs == 0.0)
-      return false;
-    *out_value = lhs / rhs;
+  for (size_t i = 1; i < calc->depth; i++) {
+    calc->stack[i - 1] = calc->stack[i];
   }
+  calc->stack[calc->depth - 1] = value;
   return true;
 }
 
-static void calc_compute(calculator_state_t *calc) {
+static bool calc_commit_entry(calculator_state_t *calc) {
+  if (!calc)
+    return false;
+  if (calc->entry_len == 0)
+    return true;
+
+  char *end = nullptr;
+  double value = strtod(calc->entry, &end);
+  if (end == calc->entry)
+    return false;
+  while (*end == ' ')
+    end++;
+  if (*end != '\0')
+    return false;
+
+  if (!calc_push(calc, value))
+    return false;
+
+  calc->entry[0] = '\0';
+  calc->entry_len = 0;
+  return true;
+}
+
+static bool calc_apply_operator(calculator_state_t *calc, char op) {
+  if (!calc)
+    return false;
+  if (calc->depth < 2)
+    return false;
+
+  double b = calc->stack[calc->depth - 1];
+  double a = calc->stack[calc->depth - 2];
+  double res = 0.0;
+
+  switch (op) {
+  case '+':
+    res = a + b;
+    break;
+  case '-':
+    res = a - b;
+    break;
+  case '*':
+    res = a * b;
+    break;
+  case '/':
+    if (b == 0.0)
+      return false;
+    res = a / b;
+    break;
+  default:
+    return false;
+  }
+
+  calc->depth -= 2;
+  return calc_push(calc, res);
+}
+
+static void calc_compute(calculator_state_t *calc, char op) {
   if (!calc)
     return;
 
-  double value = 0.0;
-  if (!calc_eval_expr(calc->expr, &value)) {
+  if (!calc_commit_entry(calc) || !calc_apply_operator(calc, op)) {
     calc->has_error = true;
-    snprintf(calc->result, sizeof(calc->result), "ERROR");
-    return;
+  } else {
+    calc->has_error = false;
+    if (calc->depth > 0) {
+      calc_format_number(calc->stack[calc->depth - 1], calc->entry_view,
+                         sizeof(calc->entry_view));
+    } else {
+      snprintf(calc->entry_view, sizeof(calc->entry_view), "0");
+    }
   }
-
-  calc->has_error = false;
-  snprintf(calc->result, sizeof(calc->result), "%.6g", value);
+  calc_refresh_view(calc);
 }
 
 static bool calc_handle_key(calculator_state_t *calc, uint8_t ascii_kc) {
   if (!calc)
     return false;
 
-  if ((ascii_kc >= '0' && ascii_kc <= '9') || ascii_kc == '.' ||
-      ascii_kc == '+' || ascii_kc == '-' || ascii_kc == '*' ||
+  if (ascii_kc == '+' || ascii_kc == '-' || ascii_kc == '*' ||
       ascii_kc == '/') {
+    calc_compute(calc, (char)ascii_kc);
+    return true;
+  }
+
+  if ((ascii_kc >= '0' && ascii_kc <= '9') || ascii_kc == '.') {
     bool ok = calc_append_char(calc, (char)ascii_kc);
     if (ok)
       calc->has_error = false;
+    calc_refresh_view(calc);
     return ok;
   }
 
   if (ascii_kc == MATRIX_KEY_ENTER) {
-    calc_compute(calc);
+    if (!calc_commit_entry(calc)) {
+      calc->has_error = true;
+    } else {
+      calc->has_error = false;
+      /* Tras ENTER, el valor queda en S1 y la linea principal queda lista para nuevo ingreso. */
+      snprintf(calc->entry_view, sizeof(calc->entry_view), "0");
+    }
+    calc_refresh_view(calc);
     return true;
   }
 
@@ -619,8 +702,9 @@ static void numpad_presenter_task(void *arg) {
 
     case DISPLAY_SCREEN_CALCULATOR:
       if (redraw) {
-        display_view_render_calculator(ui_framebuffer, s_calc.expr,
-                                       s_calc.result, s_calc.has_error);
+        display_view_render_calculator(
+            ui_framebuffer, s_calc.entry_view, s_calc.stack_view[0],
+            s_calc.stack_view[1], s_calc.stack_view[2], s_calc.has_error);
         ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
         redraw = false;
       }

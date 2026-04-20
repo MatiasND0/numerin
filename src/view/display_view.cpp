@@ -11,6 +11,7 @@ static const glyph3x5_t font3x5[] = {
     { ' ', { 0, 0, 0, 0, 0 } },
     { ':', { 0, 2, 0, 2, 0 } },
     { '/', { 1, 1, 2, 4, 4 } },
+    { '*', { 5, 2, 7, 2, 5 } },
     { '-', { 0, 0, 7, 0, 0 } },
     { '+', { 0, 2, 7, 2, 0 } },
     { '.', { 0, 0, 0, 0, 2 } },
@@ -181,6 +182,31 @@ static void draw_text_center(uint8_t *framebuffer, int y, const char *text, uint
     draw_text(framebuffer, x, y, text, color, scale);
 }
 
+static void draw_text_right(uint8_t *framebuffer, int right_x, int y, const char *text, uint8_t color, int scale)
+{
+    int width = text_width(text, scale);
+    int x = right_x - width;
+    if (x < 0) {
+        x = 0;
+    }
+    draw_text(framebuffer, x, y, text, color, scale);
+}
+
+static int fit_text_scale(const char *text, int max_width, int max_scale, int min_scale)
+{
+    if (max_scale < min_scale) {
+        return min_scale;
+    }
+
+    for (int scale = max_scale; scale >= min_scale; scale--) {
+        if (text_width(text, scale) <= max_width) {
+            return scale;
+        }
+    }
+
+    return min_scale;
+}
+
 void display_view_render_menu(uint8_t *framebuffer, const menu_model_t *menu, bool gif_available)
 {
     static const char *options[MENU_ITEM_COUNT] = {
@@ -303,33 +329,65 @@ void display_view_render_placeholder(uint8_t *framebuffer, const char *title, co
     draw_text(framebuffer, 22, 200, "SELECT VOLVER", rgb332(233, 214, 184), 2);
 }
 
-void display_view_render_calculator(uint8_t *framebuffer, const char *expr, const char *result, bool has_error)
+void display_view_render_calculator(uint8_t *framebuffer, const char *entry,
+                                    const char *stack0, const char *stack1,
+                                    const char *stack2, bool has_error)
 {
-    const uint8_t bg = rgb332(10, 18, 14);
-    const uint8_t top = rgb332(22, 68, 50);
-    const uint8_t panel = rgb332(20, 34, 28);
-    const uint8_t border = rgb332(56, 92, 76);
-    const uint8_t text = rgb332(238, 248, 242);
-    const uint8_t err = rgb332(252, 118, 118);
-    const uint8_t ok = rgb332(152, 230, 174);
+    const uint8_t bg = rgb332(14, 18, 24);
+    const uint8_t panel = rgb332(20, 28, 38);
+    const uint8_t panel_line = rgb332(78, 96, 116);
+    const uint8_t display_text = rgb332(224, 238, 208);
+    const uint8_t display_dim = rgb332(156, 176, 188);
+    const uint8_t accent = rgb332(196, 226, 138);
+    const uint8_t err = rgb332(255, 110, 110);
+
+    const char *s1 = (stack0 && stack0[0]) ? stack0 : "-";
+    const char *s2 = (stack1 && stack1[0]) ? stack1 : "-";
+    const char *s3 = (stack2 && stack2[0]) ? stack2 : "-";
+    const char *result = (entry && entry[0]) ? entry : "0";
+
+    const int right_x = UI_WIDTH - 14;
+    const int row_label_x = 14;
+    const int row_value_y0 = 32;
+    const int row_step = 34;
 
     fill_screen(framebuffer, bg);
-    fill_rect(framebuffer, 0, 0, UI_WIDTH, 42, top);
 
-    draw_text_center(framebuffer, 10, "CALCULADORA", text, 3);
+    fill_rect(framebuffer, 4, 4, 232, 232, panel);
+    rect_outline(framebuffer, 4, 4, 232, 232, panel_line);
 
-    fill_rect(framebuffer, 10, 52, 220, 56, panel);
-    rect_outline(framebuffer, 10, 52, 220, 56, border);
-    draw_text(framebuffer, 16, 60, "EXPR:", rgb332(188, 220, 202), 1);
-    draw_text(framebuffer, 16, 78, (expr && expr[0]) ? expr : "0", text, 2);
+    rect_outline(framebuffer, 12, 10, 18, 8, accent);
+    fill_rect(framebuffer, 14, 12, 10, 4, accent);
+    fill_rect(framebuffer, 30, 12, 2, 4, accent);
+    draw_text(framebuffer, 38, 10, "DEG", accent, 1);
 
-    fill_rect(framebuffer, 10, 118, 220, 50, panel);
-    rect_outline(framebuffer, 10, 118, 220, 50, border);
-    draw_text(framebuffer, 16, 126, "RESULT:", rgb332(188, 220, 202), 1);
-    draw_text(framebuffer, 16, 142, (result && result[0]) ? result : "-", has_error ? err : ok, 2);
+    draw_text(framebuffer, row_label_x, row_value_y0, "S3:", display_dim, 3);
+    draw_text_right(framebuffer, right_x, row_value_y0, s3, display_text, 4);
 
-    draw_text(framebuffer, 12, 178, "MATRIZ: DIGITOS + - * /", rgb332(180, 204, 190), 1);
-    draw_text(framebuffer, 12, 192, "ENTER CALCULA", rgb332(180, 204, 190), 1);
-    draw_text(framebuffer, 12, 206, "= LIMPIA", rgb332(180, 204, 190), 1);
-    draw_text(framebuffer, 12, 220, "SELECT VOLVER", rgb332(214, 230, 220), 1);
+    draw_text(framebuffer, row_label_x, row_value_y0 + row_step, "S2:", display_dim, 3);
+    draw_text_right(framebuffer, right_x, row_value_y0 + row_step, s2, display_text, 4);
+
+    draw_text(framebuffer, row_label_x, row_value_y0 + (row_step * 2), "S1:", display_dim, 3);
+    draw_text_right(framebuffer, right_x, row_value_y0 + (row_step * 2), s1, display_text, 4);
+
+    fill_rect(framebuffer, 12, 138, 216, 2, panel_line);
+
+    draw_text(framebuffer, row_label_x, 148, "RES:", display_dim, 2);
+    if (has_error) {
+        draw_text(framebuffer, 176, 148, "ERR", err, 2);
+    }
+
+    const int result_scale = fit_text_scale(result, 204, 8, 4);
+    const int result_y = 170;
+    const uint8_t result_color = has_error ? err : accent;
+
+    draw_text_right(framebuffer, right_x, result_y, result, result_color, result_scale);
+
+    {
+        int cursor_x = right_x + 2;
+        int cursor_h = FONT_CHAR_H * result_scale;
+        if (cursor_x < (UI_WIDTH - 2)) {
+            fill_rect(framebuffer, cursor_x, result_y, 6, cursor_h, result_color);
+        }
+    }
 }
