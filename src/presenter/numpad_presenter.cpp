@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 #include "communication_model.h"
 #include "config.h"
@@ -51,6 +52,11 @@ typedef struct {
 
 static key_repeat_state_t s_repeat = {};
 
+typedef enum {
+  CALC_MODE_BASIC = 0,
+  CALC_MODE_ADVANCED,
+} calc_mode_t;
+
 typedef struct {
   char entry[24];
   size_t entry_len;
@@ -58,6 +64,7 @@ typedef struct {
   size_t depth;
   char entry_view[24];
   char stack_view[3][24];
+  calc_mode_t mode;
   bool has_error;
 } calculator_state_t;
 
@@ -99,7 +106,9 @@ static void calc_reset(calculator_state_t *calc) {
   calc->entry[0] = '\0';
   calc->entry_len = 0;
   calc->depth = 0;
+  calc->mode = CALC_MODE_BASIC;
   calc->has_error = false;
+  snprintf(calc->entry_view, sizeof(calc->entry_view), "0");
   calc_refresh_view(calc);
 }
 
@@ -192,6 +201,63 @@ static bool calc_apply_operator(calculator_state_t *calc, char op) {
   return calc_push(calc, res);
 }
 
+static bool calc_swap_top(calculator_state_t *calc) {
+  if (!calc)
+    return false;
+  if (calc->depth < 2)
+    return false;
+
+  double tmp = calc->stack[calc->depth - 1];
+  calc->stack[calc->depth - 1] = calc->stack[calc->depth - 2];
+  calc->stack[calc->depth - 2] = tmp;
+  return true;
+}
+
+static bool calc_apply_inverse(calculator_state_t *calc) {
+  if (!calc)
+    return false;
+  if (calc->depth < 1)
+    return false;
+
+  double v = calc->stack[calc->depth - 1];
+  if (v == 0.0)
+    return false;
+
+  calc->stack[calc->depth - 1] = 1.0 / v;
+  return true;
+}
+
+static bool calc_apply_sqrt(calculator_state_t *calc) {
+  if (!calc)
+    return false;
+  if (calc->depth < 1)
+    return false;
+
+  double v = calc->stack[calc->depth - 1];
+  if (v < 0.0)
+    return false;
+
+  calc->stack[calc->depth - 1] = sqrt(v);
+  return true;
+}
+
+static bool calc_apply_power(calculator_state_t *calc) {
+  if (!calc)
+    return false;
+  if (calc->depth < 2)
+    return false;
+
+  double exp = calc->stack[calc->depth - 1];
+  double base = calc->stack[calc->depth - 2];
+  double out = pow(base, exp);
+
+  if (!isfinite(out))
+    return false;
+
+  calc->depth -= 2;
+  return calc_push(calc, out);
+}
+
 static void calc_compute(calculator_state_t *calc, char op) {
   if (!calc)
     return;
@@ -210,13 +276,63 @@ static void calc_compute(calculator_state_t *calc, char op) {
   calc_refresh_view(calc);
 }
 
+static void calc_apply_advanced_key(calculator_state_t *calc, char key_op) {
+  if (!calc)
+    return;
+
+  bool ok = calc_commit_entry(calc);
+
+  if (ok) {
+    switch (key_op) {
+    case '/':
+      ok = calc_apply_inverse(calc); /* 1/x */
+      break;
+    case '*':
+      ok = calc_apply_sqrt(calc); /* sqrt(x) */
+      break;
+    case '-':
+      ok = calc_apply_power(calc); /* y^x */
+      break;
+    case '+':
+      ok = calc_swap_top(calc); /* swap S1<->S2 */
+      break;
+    default:
+      ok = false;
+      break;
+    }
+  }
+
+  calc->has_error = !ok;
+
+  if (calc->depth > 0) {
+    calc_format_number(calc->stack[calc->depth - 1], calc->entry_view,
+                       sizeof(calc->entry_view));
+  } else {
+    snprintf(calc->entry_view, sizeof(calc->entry_view), "0");
+  }
+
+  calc_refresh_view(calc);
+}
+
+static void calc_toggle_mode(calculator_state_t *calc) {
+  if (!calc)
+    return;
+
+  calc->mode = (calc->mode == CALC_MODE_BASIC) ? CALC_MODE_ADVANCED
+                                                : CALC_MODE_BASIC;
+}
+
 static bool calc_handle_key(calculator_state_t *calc, uint8_t ascii_kc) {
   if (!calc)
     return false;
 
   if (ascii_kc == '+' || ascii_kc == '-' || ascii_kc == '*' ||
       ascii_kc == '/') {
-    calc_compute(calc, (char)ascii_kc);
+    if (calc->mode == CALC_MODE_BASIC) {
+      calc_compute(calc, (char)ascii_kc);
+    } else {
+      calc_apply_advanced_key(calc, (char)ascii_kc);
+    }
     return true;
   }
 
@@ -701,10 +817,17 @@ static void numpad_presenter_task(void *arg) {
       break;
 
     case DISPLAY_SCREEN_CALCULATOR:
+      if (input.step != 0) {
+        calc_toggle_mode(&s_calc);
+        redraw = true;
+      }
+
       if (redraw) {
         display_view_render_calculator(
             ui_framebuffer, s_calc.entry_view, s_calc.stack_view[0],
-            s_calc.stack_view[1], s_calc.stack_view[2], s_calc.has_error);
+            s_calc.stack_view[1], s_calc.stack_view[2],
+          (s_calc.mode == CALC_MODE_ADVANCED), s_comm.usb_connected,
+          s_calc.has_error);
         ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
         redraw = false;
       }

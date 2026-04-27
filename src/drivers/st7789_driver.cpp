@@ -67,7 +67,7 @@ esp_err_t st7789_driver_init(spi_device_handle_t *out_spi)
     gpio_set_level((gpio_num_t)CFG_PIN_RST, 1);
     vTaskDelay(pdMS_TO_TICKS(100));
 
-    uint8_t madctl = 0x00;
+    uint8_t madctl = 0x60;  // Rotacion 90 grados a la derecha (MV=1, MX=1)
     st7789_send_cmd(*out_spi, 0x36);
     st7789_send_data(*out_spi, &madctl, 1);
 

@@ -331,7 +331,9 @@ void display_view_render_placeholder(uint8_t *framebuffer, const char *title, co
 
 void display_view_render_calculator(uint8_t *framebuffer, const char *entry,
                                     const char *stack0, const char *stack1,
-                                    const char *stack2, bool has_error)
+                                    const char *stack2, bool advanced_mode,
+                                    bool usb_connected,
+                                    bool has_error)
 {
     const uint8_t bg = rgb332(14, 18, 24);
     const uint8_t panel = rgb332(20, 28, 38);
@@ -345,21 +347,37 @@ void display_view_render_calculator(uint8_t *framebuffer, const char *entry,
     const char *s2 = (stack1 && stack1[0]) ? stack1 : "-";
     const char *s3 = (stack2 && stack2[0]) ? stack2 : "-";
     const char *result = (entry && entry[0]) ? entry : "0";
+    const char *mode_label = advanced_mode ? "ADV" : "BAS";
 
     const int right_x = UI_WIDTH - 14;
     const int row_label_x = 14;
-    const int row_value_y0 = 32;
-    const int row_step = 34;
+    const int row_value_y0 = 54;
+    const int row_step = 32;
+    const int status_y = 10;
+    const int status_h = 20;
 
     fill_screen(framebuffer, bg);
 
     fill_rect(framebuffer, 4, 4, 232, 232, panel);
     rect_outline(framebuffer, 4, 4, 232, 232, panel_line);
 
-    rect_outline(framebuffer, 12, 10, 18, 8, accent);
-    fill_rect(framebuffer, 14, 12, 10, 4, accent);
-    fill_rect(framebuffer, 30, 12, 2, 4, accent);
-    draw_text(framebuffer, 38, 10, "DEG", accent, 1);
+    fill_rect(framebuffer, 10, status_y, 220, status_h, rgb332(15, 22, 31));
+    rect_outline(framebuffer, 10, status_y, 220, status_h, panel_line);
+
+    rect_outline(framebuffer, 16, status_y + 5, 24, 10, accent);
+    fill_rect(framebuffer, 18, status_y + 7, 16, 6, accent);
+    fill_rect(framebuffer, 40, status_y + 8, 3, 4, accent);
+
+    if (usb_connected) {
+        /* Rayo de carga dentro del icono de bateria */
+        fill_rect(framebuffer, 24, status_y + 6, 2, 3, panel);
+        fill_rect(framebuffer, 22, status_y + 9, 4, 3, panel);
+        fill_rect(framebuffer, 24, status_y + 12, 2, 2, panel);
+    }
+
+    draw_text(framebuffer, 50, status_y + 4, "DEG", accent, 2);
+    draw_text(framebuffer, 104, status_y + 4, "MODO", display_dim, 2);
+    draw_text(framebuffer, 160, status_y + 4, mode_label, accent, 2);
 
     draw_text(framebuffer, row_label_x, row_value_y0, "S3:", display_dim, 3);
     draw_text_right(framebuffer, right_x, row_value_y0, s3, display_text, 4);
@@ -370,15 +388,15 @@ void display_view_render_calculator(uint8_t *framebuffer, const char *entry,
     draw_text(framebuffer, row_label_x, row_value_y0 + (row_step * 2), "S1:", display_dim, 3);
     draw_text_right(framebuffer, right_x, row_value_y0 + (row_step * 2), s1, display_text, 4);
 
-    fill_rect(framebuffer, 12, 138, 216, 2, panel_line);
+    fill_rect(framebuffer, 12, 146, 216, 2, panel_line);
 
-    draw_text(framebuffer, row_label_x, 148, "RES:", display_dim, 2);
+    draw_text(framebuffer, row_label_x, 154, "RES:", display_dim, 2);
     if (has_error) {
-        draw_text(framebuffer, 176, 148, "ERR", err, 2);
+        draw_text(framebuffer, 176, 154, "ERR", err, 2);
     }
 
-    const int result_scale = fit_text_scale(result, 204, 8, 4);
-    const int result_y = 170;
+    const int result_scale = fit_text_scale(result, 204, 7, 4);
+    const int result_y = 178;
     const uint8_t result_color = has_error ? err : accent;
 
     draw_text_right(framebuffer, right_x, result_y, result, result_color, result_scale);

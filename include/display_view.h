@@ -19,7 +19,9 @@ void display_view_render_system_info(uint8_t *framebuffer, int frame_count, bool
 void display_view_render_placeholder(uint8_t *framebuffer, const char *title, const char *line1, const char *line2);
 void display_view_render_calculator(uint8_t *framebuffer, const char *entry,
 									const char *stack0, const char *stack1,
-									const char *stack2, bool has_error);
+									const char *stack2, bool advanced_mode,
+									bool usb_connected,
+									bool has_error);
 
 #ifdef __cplusplus
 }
