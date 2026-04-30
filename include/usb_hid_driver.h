@@ -21,6 +21,7 @@ esp_err_t usb_hid_driver_init(void);
  * @return ESP_OK si se envio correctamente.
  */
 esp_err_t usb_hid_driver_send_key(uint8_t keycode, uint8_t modifier);
+esp_err_t usb_hid_driver_send_consumer(uint16_t usage);
 
 /**
  * Devuelve true si el host USB esta conectado (dispositivo montado).

@@ -180,6 +180,26 @@ esp_err_t communication_model_send_scroll(communication_model_t *model,
   return ESP_ERR_INVALID_STATE;
 }
 
+esp_err_t communication_model_send_consumer(communication_model_t *model,
+                                            uint16_t usage) {
+  if (!model) {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  if (model->transport == COMM_TRANSPORT_USB) {
+    return bth_usb_driver_send_consumer_usb(usage);
+  }
+
+  if (model->transport == COMM_TRANSPORT_BLE) {
+    if (!bth_usb_driver_is_connected()) {
+      return ESP_ERR_INVALID_STATE;
+    }
+    return bth_usb_driver_send_consumer(usage);
+  }
+
+  return ESP_ERR_INVALID_STATE;
+}
+
 esp_err_t communication_model_send_key(communication_model_t *model,
                                        uint8_t keycode, uint8_t modifier) {
   if (!model) {
@@ -198,4 +218,42 @@ esp_err_t communication_model_send_key(communication_model_t *model,
   }
 
   return ESP_ERR_INVALID_STATE;
+}
+
+esp_err_t communication_model_toggle_ble_connection(communication_model_t *model) {
+  if (!model || !model->ble_ready) {
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  if (model->usb_connected) {
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  if (bth_usb_driver_is_connected() && !model->usb_connected) {
+    esp_err_t err = bth_usb_driver_disconnect_ble();
+    model->ble_retry_active = false;
+    communication_model_set_pairing(model, false);
+    communication_model_process(model);
+    return err;
+  }
+
+  communication_model_request_retry(model);
+  return ESP_OK;
+}
+
+const char *communication_model_connected_device_label(
+    const communication_model_t *model) {
+  if (!model) {
+    return "SIN DISPOSITIVO";
+  }
+
+  if (model->transport == COMM_TRANSPORT_USB && model->usb_connected) {
+    return "USB HID HOST";
+  }
+
+  if (bth_usb_driver_is_connected() && !model->usb_connected) {
+    return "BT HID HOST";
+  }
+
+  return "SIN DISPOSITIVO";
 }

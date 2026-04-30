@@ -71,20 +71,22 @@ Organizar la aplicacion grafica con patron MVP para mejorar separacion de respon
 ## Flujo runtime actual
 
 1. `app_main` inicia tareas.
-2. `numpad_presenter` inicializa display, encoder, SPIFFS y BLE.
+2. `numpad_presenter` inicializa display, encoder, matriz, comunicacion HID y power manager.
 3. `display_model` define estado de pantalla.
 4. `display_view` renderiza framebuffer.
 5. Presenter envia framebuffer al ST7789 por `st7789_driver`.
-6. Eventos de encoder alimentan navegacion y acciones BLE HID.
+6. En reposo, el encoder envia volumen HID; al pulsarlo abre el menu de herramientas.
+7. En el menu, el encoder navega entre calculadora y Bluetooth.
 
 ## Estado funcional actual
 
-- Menu principal operativo.
-- Playback de GIF desde `frame_XXXX.bin`.
-- Pantalla BT con toggle de pairing y scroll HID.
-- Pantallas placeholder para Config HID e Info Sistema.
+- Panel principal de reposo con fecha/hora, perfil, bateria/USB y transporte HID.
+- Encoder como volumen HID desde el panel principal.
+- Menu de herramientas con calculadora y Bluetooth.
+- Pantalla BT con accion de conectar/desconectar cuando el backend BLE esta disponible.
+- GIF fuera del menu principal; los frames siguen empaquetables en SPIFFS para reactivarlo mas adelante.
 
 ## Notas de evolucion
 
-- `main/hid_ble/hid_ble.c` se mantiene como backend BLE HID actual.
-- Siguiente paso recomendado: incorporar entrada de matriz y eventos de teclado HID reales en modelo/presenter.
+- `src/drivers/hid_ble.c` mantiene la interfaz BLE HID, hoy como backend reemplazable.
+- Siguiente paso recomendado: integrar BLE HID real sobre `esp_hidd` para que el menu Bluetooth conecte/desconecte sin stubs.

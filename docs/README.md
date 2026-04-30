@@ -12,8 +12,10 @@ Este directorio centraliza decisiones de arquitectura, guias de trabajo y notas 
 
 - Firmware base en ESP-IDF.
 - UI grafica en ST7789 bajo patron MVP.
-- Reproduccion de GIF por frames RGB565 desde SPIFFS.
-- BLE HID inicial (tipo mouse) con pairing desde menu y scroll por encoder.
+- Panel principal de reposo con fecha, hora, perfil activo, estado de bateria/USB y transporte HID.
+- Encoder como control de volumen HID desde el panel principal.
+- Menu de herramientas con calculadora y pantalla Bluetooth.
+- GIF por frames RGB332 queda empaquetable en SPIFFS, pero fuera del flujo de UI actual.
 - Matriz de teclado 5x4 con debounce por software y callback de eventos.
 
 ## Layout de codigo vigente
@@ -86,6 +88,6 @@ Escaneo por columna activa LOW con filas pull-up. Debounce por software (3 muest
 
 ## Recursos del repositorio
 
-- GIFs fuente: `assets/gifs/`
-- Frames para SPIFFS: `assets/frames/`
-- Herramienta de conversion GIF -> RGB565: `tools/gif2bin.py`
+- Frames para SPIFFS: `gif_frames/frame_XXXX.bin`
+- El build empaqueta hasta 32 frames en la particion SPIFFS `storage`.
+- El firmware no monta ni reproduce esos frames mientras el GIF este en standby.

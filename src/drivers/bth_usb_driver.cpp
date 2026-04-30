@@ -61,6 +61,14 @@ esp_err_t bth_usb_driver_send_scroll_usb(int8_t wheel) {
   return ESP_ERR_NOT_SUPPORTED;
 }
 
+esp_err_t bth_usb_driver_send_consumer(uint16_t usage) {
+  return hid_ble_send_consumer(usage);
+}
+
+esp_err_t bth_usb_driver_send_consumer_usb(uint16_t usage) {
+  return usb_hid_driver_send_consumer(usage);
+}
+
 esp_err_t bth_usb_driver_send_key(uint8_t keycode, uint8_t modifier) {
   return hid_ble_send_key(keycode, modifier);
 }
@@ -68,3 +76,5 @@ esp_err_t bth_usb_driver_send_key(uint8_t keycode, uint8_t modifier) {
 esp_err_t bth_usb_driver_send_key_usb(uint8_t keycode, uint8_t modifier) {
   return usb_hid_driver_send_key(keycode, modifier);
 }
+
+esp_err_t bth_usb_driver_disconnect_ble(void) { return hid_ble_disconnect(); }

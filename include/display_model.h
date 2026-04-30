@@ -7,15 +7,17 @@ extern "C" {
 #endif
 
 typedef enum {
-    DISPLAY_SCREEN_MENU = 0,
-    DISPLAY_SCREEN_PLAY_GIF,
+    DISPLAY_SCREEN_HOME = 0,
+    DISPLAY_SCREEN_MENU,
+    DISPLAY_SCREEN_BLUETOOTH,
     DISPLAY_SCREEN_CALCULATOR,
     DISPLAY_SCREEN_ERROR,
 } display_screen_t;
 
 typedef enum {
-    MENU_ITEM_PLAY_GIF = 0,
-    MENU_ITEM_CALCULATOR,
+    MENU_ITEM_CALCULATOR = 0,
+    MENU_ITEM_BLUETOOTH,
+    MENU_ITEM_HOME,
     MENU_ITEM_COUNT,
 } menu_item_t;
 

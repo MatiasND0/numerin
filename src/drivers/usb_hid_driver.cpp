@@ -13,9 +13,25 @@ static const char *TAG = "usb_hid_driver";
 #define TUSB_DESC_TOTAL_LEN                                                    \
   (TUD_CONFIG_DESC_LEN + CFG_TUD_HID * TUD_HID_DESC_LEN)
 
-/* Solo teclado — sin mouse */
+enum {
+  REPORT_ID_KEYBOARD = 1,
+  REPORT_ID_CONSUMER = 2,
+};
+
 const uint8_t hid_report_descriptor[] = {
-    TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(HID_ITF_PROTOCOL_KEYBOARD)),
+    TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(REPORT_ID_KEYBOARD)),
+    HID_USAGE_PAGE(HID_USAGE_PAGE_CONSUMER),
+    HID_USAGE(HID_USAGE_CONSUMER_CONTROL),
+    HID_COLLECTION(HID_COLLECTION_APPLICATION),
+        HID_REPORT_ID(REPORT_ID_CONSUMER)
+        HID_LOGICAL_MIN(0x00),
+        HID_LOGICAL_MAX_N(0x03FF, 2),
+        HID_USAGE_MIN(0x00),
+        HID_USAGE_MAX_N(0x03FF, 2),
+        HID_REPORT_SIZE(16),
+        HID_REPORT_COUNT(1),
+        HID_INPUT(HID_DATA | HID_ARRAY | HID_ABSOLUTE),
+    HID_COLLECTION_END,
 };
 
 const char *hid_string_descriptor[5] = {
@@ -79,6 +95,8 @@ esp_err_t usb_hid_driver_init(void) {
 #else
       .configuration_descriptor = hid_configuration_descriptor,
 #endif
+      .self_powered = false,
+      .vbus_monitor_io = -1,
   };
 
   esp_err_t err = tinyusb_driver_install(&tusb_cfg);
@@ -102,8 +120,7 @@ esp_err_t usb_hid_driver_send_key(uint8_t keycode, uint8_t modifier) {
 
   /* Press: enviar keycode */
   uint8_t keycodes[6] = {keycode, 0, 0, 0, 0, 0};
-  bool ok =
-      tud_hid_keyboard_report(HID_ITF_PROTOCOL_KEYBOARD, modifier, keycodes);
+  bool ok = tud_hid_keyboard_report(REPORT_ID_KEYBOARD, modifier, keycodes);
   if (!ok) {
     ESP_LOGW(TAG, "keyboard_report (press) failed");
     return ESP_FAIL;
@@ -113,9 +130,36 @@ esp_err_t usb_hid_driver_send_key(uint8_t keycode, uint8_t modifier) {
   vTaskDelay(pdMS_TO_TICKS(10));
 
   /* Release: enviar reporte vacio */
-  ok = tud_hid_keyboard_report(HID_ITF_PROTOCOL_KEYBOARD, 0, NULL);
+  ok = tud_hid_keyboard_report(REPORT_ID_KEYBOARD, 0, NULL);
   if (!ok) {
     ESP_LOGW(TAG, "keyboard_report (release) failed");
+    return ESP_FAIL;
+  }
+
+  return ESP_OK;
+}
+
+esp_err_t usb_hid_driver_send_consumer(uint16_t usage) {
+  if (!tud_mounted()) {
+    return ESP_ERR_INVALID_STATE;
+  }
+
+  if (!tud_hid_ready()) {
+    return ESP_ERR_NOT_FINISHED;
+  }
+
+  bool ok = tud_hid_report(REPORT_ID_CONSUMER, &usage, sizeof(usage));
+  if (!ok) {
+    ESP_LOGW(TAG, "consumer_report (press) failed");
+    return ESP_FAIL;
+  }
+
+  vTaskDelay(pdMS_TO_TICKS(8));
+
+  usage = 0;
+  ok = tud_hid_report(REPORT_ID_CONSUMER, &usage, sizeof(usage));
+  if (!ok) {
+    ESP_LOGW(TAG, "consumer_report (release) failed");
     return ESP_FAIL;
   }
 

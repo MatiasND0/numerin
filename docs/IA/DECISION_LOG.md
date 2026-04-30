@@ -1,6 +1,32 @@
+Ahora el volumen aumenta y disminuye indefinidamente, ademas, no deja de enviar el comando. Por lo cual, bloquea el resto de perifericos. Por otro lado, una vez accedido al menu no hay forma de volver al dashboard general. Deberiamos agregar un boton para volver y un timeout que vuelva al menu principal despues de 30 segundos
 # Decision Log
 
 Registro cronologico de decisiones tecnicas del proyecto.
+
+## 2026-04-29 - Panel de reposo y menu sin GIF
+
+- Se agrego una pantalla HOME como panel principal con fecha, hora, perfil activo, bateria/USB, transporte HID y pista de volumen.
+- En HOME, el encoder envia volumen arriba/abajo como reporte HID Consumer Control.
+- Al pulsar el encoder se abre el menu de herramientas.
+- El menu ahora contiene Calculadora y Bluetooth; la opcion GIF queda removida del flujo visible.
+- La pantalla Bluetooth muestra estado, pairing, dispositivo HID activo y accion de conectar/desconectar.
+- Si USB esta conectado, USB queda como transporte prioritario y la pantalla Bluetooth lo indica.
+
+Motivo:
+- Dejar un estado de reposo util como panel principal.
+- Reservar el GIF para una reactivacion futura sin bloquear el uso cotidiano del numpad.
+- Separar la navegacion de herramientas del control de volumen HID.
+
+## 2026-04-29 - Frames GIF desde gif_frames
+
+- Se corrigio el flujo de GIF para usar `gif_frames/frame_XXXX.bin` como fuente de la imagen SPIFFS.
+- El build genera una carpeta intermedia en `build/gif_frames_spiffs` con hasta 32 frames y la empaqueta en la particion `storage`.
+- El firmware monta esa particion en `/gif_frames` y abre `/gif_frames/frame_XXXX.bin`.
+- Los frames se tratan como RGB332 de 1 byte por pixel y se expanden a RGB565 al enviar al ST7789.
+
+Motivo:
+- El menu indicaba que no habia frames porque el build no estaba empaquetando `gif_frames/` en SPIFFS y el firmware buscaba en `/spiffs`.
+- Los frames existentes pesan 57.600 bytes, equivalente a 240x240 en RGB332, no 115.200 bytes RGB565.
 
 ## 2026-04-08 - Migracion a arquitectura MVP
 

@@ -32,5 +32,10 @@ communication_model_get_transport(const communication_model_t *model);
 esp_err_t communication_model_toggle_pairing(communication_model_t *model);
 esp_err_t communication_model_send_scroll(communication_model_t *model,
                                           int8_t wheel);
+esp_err_t communication_model_send_consumer(communication_model_t *model,
+                                            uint16_t usage);
 esp_err_t communication_model_send_key(communication_model_t *model,
                                        uint8_t keycode, uint8_t modifier);
+esp_err_t communication_model_toggle_ble_connection(communication_model_t *model);
+const char *communication_model_connected_device_label(
+    const communication_model_t *model);

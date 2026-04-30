@@ -23,6 +23,13 @@ esp_err_t hid_ble_send_scroll(int8_t wheel) {
   return ESP_ERR_NOT_SUPPORTED;
 }
 
+esp_err_t hid_ble_send_consumer(uint16_t usage) {
+  (void)usage;
+  return ESP_ERR_NOT_SUPPORTED;
+}
+
+esp_err_t hid_ble_disconnect(void) { return ESP_ERR_NOT_SUPPORTED; }
+
 esp_err_t hid_ble_send_key(uint8_t keycode, uint8_t modifier) {
   (void)keycode;
   (void)modifier;

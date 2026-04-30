@@ -15,6 +15,7 @@ static const glyph3x5_t font3x5[] = {
     { '-', { 0, 0, 7, 0, 0 } },
     { '+', { 0, 2, 7, 2, 0 } },
     { '.', { 0, 0, 0, 0, 2 } },
+    { '%', { 5, 1, 2, 4, 5 } },
     { '?', { 7, 1, 3, 0, 2 } },
     { '0', { 7, 5, 5, 5, 7 } },
     { '1', { 2, 6, 2, 2, 7 } },
@@ -207,11 +208,64 @@ static int fit_text_scale(const char *text, int max_width, int max_scale, int mi
     return min_scale;
 }
 
-void display_view_render_menu(uint8_t *framebuffer, const menu_model_t *menu, bool gif_available)
+void display_view_render_home(uint8_t *framebuffer, const char *date_text,
+                              const char *time_text, const char *profile,
+                              int battery_percent, bool usb_connected,
+                              bool ble_connected, const char *transport,
+                              const char *volume_hint)
+{
+    char line[32];
+
+    const uint8_t bg = rgb332(9, 19, 24);
+    const uint8_t top = rgb332(18, 58, 64);
+    const uint8_t panel = rgb332(18, 34, 40);
+    const uint8_t panel2 = rgb332(28, 48, 54);
+    const uint8_t linec = rgb332(74, 113, 111);
+    const uint8_t text = rgb332(235, 244, 234);
+    const uint8_t muted = rgb332(154, 184, 177);
+    const uint8_t accent = rgb332(230, 194, 76);
+    const uint8_t ok = rgb332(120, 226, 164);
+
+    fill_screen(framebuffer, bg);
+    fill_rect(framebuffer, 0, 0, UI_WIDTH, 58, top);
+    fill_rect(framebuffer, 0, 52, UI_WIDTH, 8, rgb332(13, 36, 42));
+
+    draw_text(framebuffer, 14, 9, date_text ? date_text : "--/--", muted, 2);
+    draw_text_right(framebuffer, UI_WIDTH - 14, 7, time_text ? time_text : "--:--", text, 4);
+    draw_text(framebuffer, 14, 39, "PANEL PRINCIPAL", accent, 1);
+
+    fill_rect(framebuffer, 10, 70, 220, 48, panel);
+    rect_outline(framebuffer, 10, 70, 220, 48, linec);
+    draw_text(framebuffer, 20, 82, "PERFIL", muted, 2);
+    draw_text_right(framebuffer, 218, 82, profile ? profile : "NUMPAD", text, 3);
+
+    fill_rect(framebuffer, 10, 128, 104, 54, panel2);
+    rect_outline(framebuffer, 10, 128, 104, 54, linec);
+    draw_text(framebuffer, 20, 139, "BATERIA", muted, 1);
+    if (battery_percent >= 0) {
+        snprintf(line, sizeof(line), "%d%%", battery_percent);
+    } else {
+        snprintf(line, sizeof(line), "--%%");
+    }
+    draw_text(framebuffer, 20, 156, line, usb_connected ? ok : accent, 3);
+
+    fill_rect(framebuffer, 126, 128, 104, 54, panel2);
+    rect_outline(framebuffer, 126, 128, 104, 54, linec);
+    draw_text(framebuffer, 136, 139, "HID", muted, 1);
+    draw_text(framebuffer, 136, 156, transport ? transport : "IDLE", ble_connected ? ok : text, 2);
+
+    fill_rect(framebuffer, 10, 192, 220, 34, panel);
+    rect_outline(framebuffer, 10, 192, 220, 34, linec);
+    draw_text(framebuffer, 20, 203, volume_hint ? volume_hint : "ENCODER VOLUMEN", accent, 2);
+    draw_text_right(framebuffer, 224, 229, "PULSAR MENU", muted, 1);
+}
+
+void display_view_render_menu(uint8_t *framebuffer, const menu_model_t *menu)
 {
     static const char *options[MENU_ITEM_COUNT] = {
-        "REPRODUCIR GIF",
         "CALCULADORA",
+        "BLUETOOTH",
+        "VOLVER PANEL",
     };
 
     const uint8_t bg = rgb332(12, 18, 26);
@@ -221,13 +275,12 @@ void display_view_render_menu(uint8_t *framebuffer, const menu_model_t *menu, bo
     const uint8_t selected = rgb332(245, 188, 64);
     const uint8_t selected_text = rgb332(18, 18, 18);
     const uint8_t normal_text = rgb332(240, 245, 250);
-    const uint8_t disabled = rgb332(70, 70, 70);
 
     fill_screen(framebuffer, bg);
     fill_rect(framebuffer, 0, 0, UI_WIDTH, 42, top);
 
     draw_text_center(framebuffer, 8, "MENU", normal_text, 3);
-    draw_text_center(framebuffer, 30, "GIF + CALCULADORA", rgb332(200, 222, 250), 1);
+    draw_text_center(framebuffer, 30, "HERRAMIENTAS", rgb332(200, 222, 250), 1);
 
     const int card_h = 40;
     const int gap = 8;
@@ -235,16 +288,10 @@ void display_view_render_menu(uint8_t *framebuffer, const menu_model_t *menu, bo
 
     for (int i = 0; i < MENU_ITEM_COUNT; i++) {
         bool is_selected = (menu && menu->selected == i);
-        bool is_disabled = (i == MENU_ITEM_PLAY_GIF && !gif_available);
 
         int y = first_y + (i * (card_h + gap));
         uint8_t box_color = is_selected ? selected : card;
         uint8_t text_color = is_selected ? selected_text : normal_text;
-
-        if (is_disabled) {
-            box_color = rgb332(42, 42, 42);
-            text_color = rgb332(146, 146, 146);
-        }
 
         fill_rect(framebuffer, 14, y, 212, card_h, box_color);
         rect_outline(framebuffer, 14, y, 212, card_h, is_selected ? rgb332(255, 230, 150) : card_border);
@@ -252,17 +299,14 @@ void display_view_render_menu(uint8_t *framebuffer, const menu_model_t *menu, bo
         int text_y = y + 13;
         int text_x = 22;
         draw_text(framebuffer, text_x, text_y, options[i], text_color, 2);
-
-        if (is_disabled) {
-            draw_text(framebuffer, 152, text_y + 14, "SIN FRAMES", disabled, 1);
-        }
     }
 
     draw_text(framebuffer, 14, 230, "GIRA MOVER", rgb332(180, 196, 214), 1);
-    draw_text(framebuffer, 145, 230, "PULSAR", rgb332(210, 226, 245), 1);
+    draw_text(framebuffer, 145, 230, "PULSAR ENTRAR", rgb332(210, 226, 245), 1);
 }
 
-void display_view_render_bluetooth(uint8_t *framebuffer, bool bt_ready, bool bt_pairing_enabled, bool bt_connected)
+void display_view_render_bluetooth(uint8_t *framebuffer, bool bt_ready, bool bt_pairing_enabled, bool bt_connected,
+                                   const char *device_name, const char *action_label)
 {
     const uint8_t bg = rgb332(14, 24, 40);
     const uint8_t top = rgb332(21, 58, 102);
@@ -277,20 +321,17 @@ void display_view_render_bluetooth(uint8_t *framebuffer, bool bt_ready, bool bt_
     if (!bt_ready) {
         draw_text(framebuffer, 16, 82, "BT HID: NO DISPONIBLE", text, 2);
         draw_text(framebuffer, 16, 124, "REVISA SDKCONFIG BT", help, 1);
-        draw_text(framebuffer, 16, 148, "SELECT O GIRO: VOLVER", help, 1);
+        draw_text(framebuffer, 16, 148, "GIRA: VOLVER", help, 1);
         return;
     }
 
     draw_text(framebuffer, 16, 70, bt_connected ? "ESTADO: CONECTADO" : "ESTADO: DESCONECTADO", text, 2);
     draw_text(framebuffer, 16, 106, bt_pairing_enabled ? "PAIRING: ON" : "PAIRING: OFF", text, 2);
+    draw_text(framebuffer, 16, 138, "DISP:", help, 2);
+    draw_text(framebuffer, 74, 138, device_name ? device_name : "SIN DISPOSITIVO", text, 1);
 
-    if (bt_connected) {
-        draw_text(framebuffer, 16, 152, "GIRA: SCROLL HID", help, 1);
-        draw_text(framebuffer, 16, 176, "SELECT: VOLVER", help, 1);
-    } else {
-        draw_text(framebuffer, 16, 152, "SELECT CAMBIA PAIRING", help, 1);
-        draw_text(framebuffer, 16, 176, "GIRA PARA VOLVER", help, 1);
-    }
+    draw_text(framebuffer, 16, 178, action_label ? action_label : "PULSAR CAMBIA", help, 1);
+    draw_text(framebuffer, 16, 204, "GIRA PARA VOLVER", help, 1);
 }
 
 void display_view_render_system_info(uint8_t *framebuffer, int frame_count, bool gif_available)

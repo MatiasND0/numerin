@@ -25,10 +25,11 @@ Main runtime flow:
 
 ## Features
 
-- Graphical menu on ST7789.
-- GIF playback from RGB565 frame files in SPIFFS.
-- BLE HID mouse scroll using rotary encoder.
-- Placeholder screens for HID config and system info.
+- Home panel on ST7789 with date/time, active profile, battery/USB state and HID transport.
+- Encoder volume control from the home panel using HID Consumer Control reports.
+- Tool menu with calculator and Bluetooth connection screen.
+- Matrix keypad 5x4 with USB HID keyboard reports and key repeat.
+- GIF frame assets can still be packaged into SPIFFS, but GIF playback is currently on standby.
 
 ## Build
 
@@ -36,11 +37,9 @@ Use ESP-IDF tools to configure, build, flash and monitor.
 
 ## Project notes
 
-- Source assets:
-    - `assets/gifs/`
-    - `assets/frames/`
-- GIF converter:
-    - `tools/gif2bin.py`
+- GIF frame assets:
+    - `gif_frames/frame_XXXX.bin`
+    - The build packages up to 32 frames into the `storage` SPIFFS partition.
 - Architecture docs:
     - `docs/IA/ARQUITECTURA.md`
     - `docs/IA/DECISION_LOG.md`

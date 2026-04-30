@@ -15,6 +15,8 @@ bool hid_ble_is_pairing_enabled(void);
 bool hid_ble_is_connected(void);
 bool hid_ble_is_ready(void);
 esp_err_t hid_ble_send_scroll(int8_t wheel);
+esp_err_t hid_ble_send_consumer(uint16_t usage);
+esp_err_t hid_ble_disconnect(void);
 /**
  * Envia un keycode HID (press + release immediato).
  * @param keycode  Keycode HID USB (ej. 0x28 = Enter, 0x2C = Space).
