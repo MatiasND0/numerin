@@ -211,8 +211,7 @@ static int fit_text_scale(const char *text, int max_width, int max_scale, int mi
 void display_view_render_home(uint8_t *framebuffer, const char *date_text,
                               const char *time_text, const char *profile,
                               int battery_percent, bool usb_connected,
-                              bool ble_connected, const char *transport,
-                              const char *volume_hint)
+                              bool ble_connected, const char *transport)
 {
     char line[32];
 
@@ -227,37 +226,34 @@ void display_view_render_home(uint8_t *framebuffer, const char *date_text,
     const uint8_t ok = rgb332(120, 226, 164);
 
     fill_screen(framebuffer, bg);
-    fill_rect(framebuffer, 0, 0, UI_WIDTH, 58, top);
-    fill_rect(framebuffer, 0, 52, UI_WIDTH, 8, rgb332(13, 36, 42));
+    fill_rect(framebuffer, 0, 0, UI_WIDTH, 70, top);
+    fill_rect(framebuffer, 0, 64, UI_WIDTH, 6, rgb332(13, 36, 42));
 
-    draw_text(framebuffer, 14, 9, date_text ? date_text : "--/--", muted, 2);
-    draw_text_right(framebuffer, UI_WIDTH - 14, 7, time_text ? time_text : "--:--", text, 4);
-    draw_text(framebuffer, 14, 39, "PANEL PRINCIPAL", accent, 1);
+    draw_text(framebuffer, 14, 12, date_text ? date_text : "--/--", muted, 3);
+    draw_text_right(framebuffer, UI_WIDTH - 14, 8, time_text ? time_text : "--:--", text, 5);
+    draw_text(framebuffer, 14, 46, "PANEL PRINCIPAL", accent, 2);
 
-    fill_rect(framebuffer, 10, 70, 220, 48, panel);
-    rect_outline(framebuffer, 10, 70, 220, 48, linec);
-    draw_text(framebuffer, 20, 82, "PERFIL", muted, 2);
-    draw_text_right(framebuffer, 218, 82, profile ? profile : "NUMPAD", text, 3);
+    fill_rect(framebuffer, 10, 78, 220, 60, panel);
+    rect_outline(framebuffer, 10, 78, 220, 60, linec);
+    draw_text(framebuffer, 20, 88, "PERFIL", muted, 2);
+    draw_text_right(framebuffer, 218, 106, profile ? profile : "NUMPAD", text, 4);
 
-    fill_rect(framebuffer, 10, 128, 104, 54, panel2);
-    rect_outline(framebuffer, 10, 128, 104, 54, linec);
-    draw_text(framebuffer, 20, 139, "BATERIA", muted, 1);
+    fill_rect(framebuffer, 10, 150, 104, 70, panel2);
+    rect_outline(framebuffer, 10, 150, 104, 70, linec);
+    draw_text(framebuffer, 20, 160, "BATERIA", muted, 2);
     if (battery_percent >= 0) {
         snprintf(line, sizeof(line), "%d%%", battery_percent);
     } else {
         snprintf(line, sizeof(line), "--%%");
     }
-    draw_text(framebuffer, 20, 156, line, usb_connected ? ok : accent, 3);
+    draw_text(framebuffer, 20, 182, line, usb_connected ? ok : accent, 4);
 
-    fill_rect(framebuffer, 126, 128, 104, 54, panel2);
-    rect_outline(framebuffer, 126, 128, 104, 54, linec);
-    draw_text(framebuffer, 136, 139, "HID", muted, 1);
-    draw_text(framebuffer, 136, 156, transport ? transport : "IDLE", ble_connected ? ok : text, 2);
+    fill_rect(framebuffer, 126, 150, 104, 70, panel2);
+    rect_outline(framebuffer, 126, 150, 104, 70, linec);
+    draw_text(framebuffer, 136, 160, "HID", muted, 2);
+    draw_text(framebuffer, 136, 184, transport ? transport : "IDLE", ble_connected ? ok : text, 3);
 
-    fill_rect(framebuffer, 10, 192, 220, 34, panel);
-    rect_outline(framebuffer, 10, 192, 220, 34, linec);
-    draw_text(framebuffer, 20, 203, volume_hint ? volume_hint : "ENCODER VOLUMEN", accent, 2);
-    draw_text_right(framebuffer, 224, 229, "PULSAR MENU", muted, 1);
+    draw_text_center(framebuffer, 226, "PULSAR MENU", muted, 2);
 }
 
 void display_view_render_menu(uint8_t *framebuffer, const menu_model_t *menu)

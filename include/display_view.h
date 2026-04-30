@@ -16,8 +16,7 @@ extern "C" {
 void display_view_render_home(uint8_t *framebuffer, const char *date_text,
                               const char *time_text, const char *profile,
                               int battery_percent, bool usb_connected,
-                              bool ble_connected, const char *transport,
-                              const char *volume_hint);
+                              bool ble_connected, const char *transport);
 void display_view_render_menu(uint8_t *framebuffer, const menu_model_t *menu);
 void display_view_render_bluetooth(uint8_t *framebuffer, bool bt_ready,
                                    bool bt_pairing_enabled, bool bt_connected,

@@ -4,6 +4,7 @@
 #include <string.h>
 #include <math.h>
 #include <time.h>
+#include <sys/time.h>
 
 #include "communication_model.h"
 #include "config.h"
@@ -83,6 +84,106 @@ static esp_err_t present_ui_frame(const uint8_t *framebuffer, uint8_t *tx_buf);
 static inline void ui_record_activity(void)
 {
   s_last_ui_input_us = esp_timer_get_time();
+}
+
+static int month_from_str(const char *mon)
+{
+  static const char *months[] = {
+      "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+  };
+
+  if (!mon)
+  {
+    return -1;
+  }
+
+  for (int i = 0; i < 12; i++)
+  {
+    if (strncmp(mon, months[i], 3) == 0)
+    {
+      return i;
+    }
+  }
+
+  return -1;
+}
+
+static bool parse_build_datetime(struct tm *out)
+{
+  char mon[4] = {};
+  int day = 0;
+  int year = 0;
+  int hour = 0;
+  int min = 0;
+  int sec = 0;
+
+  if (!out)
+  {
+    return false;
+  }
+
+  if (sscanf(__DATE__, "%3s %d %d", mon, &day, &year) != 3)
+  {
+    return false;
+  }
+  if (sscanf(__TIME__, "%d:%d:%d", &hour, &min, &sec) != 3)
+  {
+    return false;
+  }
+
+  int month = month_from_str(mon);
+  if (month < 0)
+  {
+    return false;
+  }
+
+  memset(out, 0, sizeof(*out));
+  out->tm_year = year - 1900;
+  out->tm_mon = month;
+  out->tm_mday = day;
+  out->tm_hour = hour;
+  out->tm_min = min;
+  out->tm_sec = sec;
+  out->tm_isdst = -1;
+  return true;
+}
+
+static void ensure_time_initialized(void)
+{
+  static bool initialized = false;
+  if (initialized)
+  {
+    return;
+  }
+  initialized = true;
+
+  time_t now = 0;
+  time(&now);
+
+  struct tm tm_now = {};
+  localtime_r(&now, &tm_now);
+  if ((tm_now.tm_year + 1900) >= 2024)
+  {
+    return;
+  }
+
+  struct tm tm_build = {};
+  if (!parse_build_datetime(&tm_build))
+  {
+    return;
+  }
+
+  time_t build_ts = mktime(&tm_build);
+  if (build_ts <= 0)
+  {
+    return;
+  }
+
+  struct timeval tv = {};
+  tv.tv_sec = build_ts;
+  tv.tv_usec = 0;
+  settimeofday(&tv, nullptr);
 }
 
 static void calc_format_number(double value, char *out, size_t out_len)
@@ -443,6 +544,7 @@ static const char *transport_label(const communication_model_t *comm)
 static void format_home_datetime(char *date_out, size_t date_len,
                                  char *time_out, size_t time_len)
 {
+  ensure_time_initialized();
   time_t now = 0;
   time(&now);
 
@@ -460,8 +562,7 @@ static void format_home_datetime(char *date_out, size_t date_len,
   strftime(time_out, time_len, "%H:%M", &tm_now);
 }
 
-static void render_home(uint8_t *framebuffer, uint8_t *tx_buf,
-                        const char *volume_hint)
+static void render_home(uint8_t *framebuffer, uint8_t *tx_buf)
 {
   char date_text[12] = {};
   char time_text[8] = {};
@@ -472,7 +573,7 @@ static void render_home(uint8_t *framebuffer, uint8_t *tx_buf,
   display_view_render_home(
       framebuffer, date_text, time_text, "NUMPAD", battery_percent,
       s_comm.usb_connected, communication_model_is_connected(&s_comm) && communication_model_get_transport(&s_comm) == COMM_TRANSPORT_BLE,
-      transport_label(&s_comm), volume_hint);
+      transport_label(&s_comm));
   ESP_ERROR_CHECK(present_ui_frame(framebuffer, tx_buf));
 }
 
@@ -831,12 +932,12 @@ static void numpad_presenter_task(void *arg)
   s_ui_display = &display;
   s_ui_redraw = &redraw;
 
-  char volume_hint[24] = "ENCODER VOLUMEN";
   int64_t next_home_refresh_us = 0;
   ui_record_activity();
 
   /* Dibujar panel inicial antes de entrar al loop. */
-  render_home(ui_framebuffer, dma_bufs[0], volume_hint);
+  render_home(ui_framebuffer, dma_bufs[0]);
+  next_home_refresh_us = esp_timer_get_time() + 1000000LL;
   redraw = false;
 
   while (true)
@@ -980,10 +1081,22 @@ static void numpad_presenter_task(void *arg)
           }
         }
 
-        snprintf(volume_hint, sizeof(volume_hint), "%s",
-                 (input.step > 0) ? "VOL +" : "VOL -");
-        redraw = true;
       }
+
+      int64_t now_us = esp_timer_get_time();
+      if (now_us >= next_home_refresh_us)
+      {
+        redraw = true;
+        next_home_refresh_us = now_us + 1000000LL;
+      }
+
+      if (redraw)
+      {
+        render_home(ui_framebuffer, dma_bufs[0]);
+        redraw = false;
+      }
+
+      vTaskDelay(ui_poll_delay_ticks());
       break;
     }
 
