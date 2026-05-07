@@ -8,6 +8,22 @@
 
 static const char *TAG = "usb_hid_driver";
 
+static volatile usb_hid_power_state_t s_power_state =
+    USB_HID_POWER_INACTIVE;
+static usb_hid_power_cb_t s_power_cb = nullptr;
+static void *s_power_cb_ctx = nullptr;
+
+static void usb_hid_driver_notify_power_state(usb_hid_power_state_t state) {
+  if (s_power_state == state) {
+    return;
+  }
+
+  s_power_state = state;
+  if (s_power_cb) {
+    s_power_cb(state, s_power_cb_ctx);
+  }
+}
+
 /************* TinyUSB descriptors ****************/
 
 #define TUSB_DESC_TOTAL_LEN                                                    \
@@ -77,6 +93,23 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
   (void)bufsize;
 }
 
+void tud_mount_cb(void) {
+  usb_hid_driver_notify_power_state(USB_HID_POWER_ACTIVE);
+}
+
+void tud_umount_cb(void) {
+  usb_hid_driver_notify_power_state(USB_HID_POWER_INACTIVE);
+}
+
+void tud_suspend_cb(bool remote_wakeup_en) {
+  (void)remote_wakeup_en;
+  usb_hid_driver_notify_power_state(USB_HID_POWER_INACTIVE);
+}
+
+void tud_resume_cb(void) {
+  usb_hid_driver_notify_power_state(USB_HID_POWER_ACTIVE);
+}
+
 /********* Driver API ***************/
 
 esp_err_t usb_hid_driver_init(void) {
@@ -105,8 +138,17 @@ esp_err_t usb_hid_driver_init(void) {
     return err;
   }
 
+  s_power_state = (tud_mounted() && !tud_suspended())
+                      ? USB_HID_POWER_ACTIVE
+                      : USB_HID_POWER_INACTIVE;
+
   ESP_LOGI(TAG, "TinyUSB HID keyboard OK");
   return ESP_OK;
+}
+
+void usb_hid_driver_register_power_callback(usb_hid_power_cb_t cb, void *ctx) {
+  s_power_cb = cb;
+  s_power_cb_ctx = ctx;
 }
 
 esp_err_t usb_hid_driver_send_key(uint8_t keycode, uint8_t modifier) {
@@ -167,3 +209,9 @@ esp_err_t usb_hid_driver_send_consumer(uint16_t usage) {
 }
 
 bool usb_hid_driver_is_mounted(void) { return tud_mounted(); }
+
+bool usb_hid_driver_is_suspended(void) { return tud_suspended(); }
+
+usb_hid_power_state_t usb_hid_driver_get_power_state(void) {
+  return s_power_state;
+}

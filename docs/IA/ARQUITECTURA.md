@@ -71,7 +71,7 @@ Organizar la aplicacion grafica con patron MVP para mejorar separacion de respon
 ## Flujo runtime actual
 
 1. `app_main` inicia tareas.
-2. `numpad_presenter` inicializa display, encoder, matriz, comunicacion HID y power manager.
+2. `numpad_presenter` inicializa display, encoder, matriz, comunicacion HID y callbacks de energia USB para backlight.
 3. `display_model` define estado de pantalla.
 4. `display_view` renderiza framebuffer.
 5. Presenter envia framebuffer al ST7789 por `st7789_driver`.

@@ -3,6 +3,16 @@ Ahora el volumen aumenta y disminuye indefinidamente, ademas, no deja de enviar 
 
 Registro cronologico de decisiones tecnicas del proyecto.
 
+## 2026-05-07 - USB suspend/unmount apaga backlight
+
+- TinyUSB callbacks notifican USB activo/inactivo (mount/resume vs suspend/unmount).
+- El presenter registra un callback y aplica debounce (~5s) antes de apagar backlight.
+- El ESP32 permanece operativo; no se entra en deep sleep por eventos USB.
+- El backlight se restaura automaticamente al reanudar/montar el host.
+
+Motivo:
+- Apagar visualmente el display cuando el host suspende, se apaga o desconecta, sin reenumerar.
+
 ## 2026-04-29 - Panel de reposo y menu sin GIF
 
 - Se agrego una pantalla HOME como panel principal con fecha, hora, perfil activo, bateria/USB, transporte HID y pista de volumen.

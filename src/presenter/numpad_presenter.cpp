@@ -22,9 +22,9 @@
 #include "led_driver.h"
 #include "matrix_driver.h"
 #include "matrix_model.h"
-#include "power_manager.h"
 #include "rom/ets_sys.h"
 #include "st7789_driver.h"
+#include "usb_hid_driver.h"
 
 #include <stdlib.h>
 
@@ -41,11 +41,17 @@ static int s_frame_count = 0;
 
 static matrix_model_t s_matrix = {};
 static communication_model_t s_comm = {};
-static power_manager_t s_power_mgr = {};
 static display_model_t *s_ui_display = nullptr;
 static bool *s_ui_redraw = nullptr;
 static volatile bool s_ui_action_pending = false;
 static volatile int64_t s_last_ui_input_us = 0;
+
+static volatile bool s_usb_power_event_pending = false;
+static volatile usb_hid_power_state_t s_usb_power_event_state =
+  USB_HID_POWER_INACTIVE;
+static bool s_usb_power_active = true;
+static int64_t s_usb_inactive_since_us = 0;
+static bool s_backlight_on = true;
 
 /* Estado de repeticion de tecla (estilo teclado estandar) */
 typedef struct
@@ -84,6 +90,59 @@ static esp_err_t present_ui_frame(const uint8_t *framebuffer, uint8_t *tx_buf);
 static inline void ui_record_activity(void)
 {
   s_last_ui_input_us = esp_timer_get_time();
+}
+
+static void apply_backlight(bool on)
+{
+  if (s_backlight_on == on)
+  {
+    return;
+  }
+
+  led_driver_set(on);
+  s_backlight_on = on;
+}
+
+static void on_usb_power_event(usb_hid_power_state_t state, void *ctx)
+{
+  (void)ctx;
+  s_usb_power_event_state = state;
+  s_usb_power_event_pending = true;
+}
+
+static void process_usb_power_state(void)
+{
+  if (s_usb_power_event_pending)
+  {
+    usb_hid_power_state_t state = s_usb_power_event_state;
+    s_usb_power_event_pending = false;
+
+    if (state == USB_HID_POWER_ACTIVE)
+    {
+      s_usb_power_active = true;
+      s_usb_inactive_since_us = 0;
+      apply_backlight(true);
+    }
+    else
+    {
+      s_usb_power_active = false;
+      s_usb_inactive_since_us = esp_timer_get_time();
+    }
+  }
+
+  if (!s_usb_power_active && s_usb_inactive_since_us > 0)
+  {
+    int64_t now_us = esp_timer_get_time();
+    if (now_us - s_usb_inactive_since_us >=
+        (CFG_USB_SLEEP_DELAY_MS * 1000LL))
+    {
+      if (usb_hid_driver_is_suspended() || !usb_hid_driver_is_mounted())
+      {
+        apply_backlight(false);
+      }
+      s_usb_inactive_since_us = 0;
+    }
+  }
 }
 
 static int month_from_str(const char *mon)
@@ -916,17 +975,12 @@ static void numpad_presenter_task(void *arg)
     ESP_LOGW(TAG, "BLE HID no disponible: %s", esp_err_to_name(comm_init));
   }
 
-  /* Inicializar power manager para deteccion de USB */
-  esp_err_t power_init = power_manager_init(&s_power_mgr);
-  if (power_init == ESP_OK)
-  {
-    ESP_LOGI(TAG, "Power manager inicializado. Sleep timeout: %ld ms",
-             CFG_USB_SLEEP_DELAY_MS);
-  }
-  else
-  {
-    ESP_LOGW(TAG, "Power manager init fallo: %s", esp_err_to_name(power_init));
-  }
+  usb_hid_driver_register_power_callback(on_usb_power_event, nullptr);
+  s_usb_power_active =
+      (usb_hid_driver_get_power_state() == USB_HID_POWER_ACTIVE);
+  s_usb_inactive_since_us =
+      s_usb_power_active ? 0 : esp_timer_get_time();
+  apply_backlight(true);
 
   bool redraw = true;
   s_ui_display = &display;
@@ -944,9 +998,7 @@ static void numpad_presenter_task(void *arg)
   {
     communication_model_process(&s_comm);
 
-    /* Procesar power manager: detectar desconexion USB y deep sleep */
-    bool usb_connected = s_comm.usb_connected;
-    power_manager_process(&s_power_mgr, usb_connected);
+    process_usb_power_state();
 
     /* LED RGB: indicar modo de transporte */
     communication_transport_t transport =

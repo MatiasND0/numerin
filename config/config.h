@@ -87,6 +87,6 @@
 /* Key-repeat timing (microseconds) */
 #define CFG_KEY_REPEAT_DELAY_US 500000 /* 500 ms initial delay  */
 #define CFG_KEY_REPEAT_RATE_US 33000   /* ~30 Hz repeat rate    */
-/* Power management: timeout para deep sleep cuando USB se desconecta (ms) */
-#define CFG_USB_SLEEP_DELAY_MS 5000 /* 5 segundos tras desconexion USB */
+/* USB power: debounce antes de apagar backlight cuando USB queda inactivo (ms) */
+#define CFG_USB_SLEEP_DELAY_MS 5000 /* 5 segundos tras USB inactivo */
 #define CFG_USB_IDLE_TIMEOUT_US (CFG_USB_SLEEP_DELAY_MS * 1000LL)
