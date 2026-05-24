@@ -368,23 +368,23 @@ void display_view_render_placeholder(uint8_t *framebuffer, const char *title, co
 
 void display_view_render_calculator(uint8_t *framebuffer, const char *entry,
                                     const char *stack0, const char *stack1,
-                                    const char *stack2, bool advanced_mode,
+                                    const char *stack2, bool special_mode,
                                     bool usb_connected,
                                     bool has_error)
 {
-    const uint8_t bg = rgb332(14, 18, 24);
-    const uint8_t panel = rgb332(20, 28, 38);
-    const uint8_t panel_line = rgb332(78, 96, 116);
-    const uint8_t display_text = rgb332(224, 238, 208);
-    const uint8_t display_dim = rgb332(156, 176, 188);
-    const uint8_t accent = rgb332(196, 226, 138);
+    const uint8_t bg = special_mode ? rgb332(20, 12, 10) : rgb332(14, 18, 24);
+    const uint8_t panel = special_mode ? rgb332(30, 18, 16) : rgb332(20, 28, 38);
+    const uint8_t panel_line = special_mode ? rgb332(164, 104, 72) : rgb332(78, 96, 116);
+    const uint8_t display_text = special_mode ? rgb332(248, 224, 204) : rgb332(224, 238, 208);
+    const uint8_t display_dim = special_mode ? rgb332(196, 150, 120) : rgb332(156, 176, 188);
+    const uint8_t accent = special_mode ? rgb332(255, 170, 90) : rgb332(196, 226, 138);
     const uint8_t err = rgb332(255, 110, 110);
 
     const char *s1 = (stack0 && stack0[0]) ? stack0 : "-";
     const char *s2 = (stack1 && stack1[0]) ? stack1 : "-";
     const char *s3 = (stack2 && stack2[0]) ? stack2 : "-";
     const char *result = (entry && entry[0]) ? entry : "0";
-    const char *mode_label = advanced_mode ? "ADV" : "BAS";
+    const char *mode_label = special_mode ? "SPC" : "NORM";
 
     const int right_x = UI_WIDTH - 14;
     const int row_label_x = 14;
@@ -398,7 +398,8 @@ void display_view_render_calculator(uint8_t *framebuffer, const char *entry,
     fill_rect(framebuffer, 4, 4, 232, 232, panel);
     rect_outline(framebuffer, 4, 4, 232, 232, panel_line);
 
-    fill_rect(framebuffer, 10, status_y, 220, status_h, rgb332(15, 22, 31));
+    fill_rect(framebuffer, 10, status_y, 220, status_h,
+              special_mode ? rgb332(36, 20, 18) : rgb332(15, 22, 31));
     rect_outline(framebuffer, 10, status_y, 220, status_h, panel_line);
 
     rect_outline(framebuffer, 16, status_y + 5, 24, 10, accent);
@@ -412,7 +413,6 @@ void display_view_render_calculator(uint8_t *framebuffer, const char *entry,
         fill_rect(framebuffer, 24, status_y + 12, 2, 2, panel);
     }
 
-    draw_text(framebuffer, 50, status_y + 4, "DEG", accent, 2);
     draw_text(framebuffer, 104, status_y + 4, "MODO", display_dim, 2);
     draw_text(framebuffer, 160, status_y + 4, mode_label, accent, 2);
 

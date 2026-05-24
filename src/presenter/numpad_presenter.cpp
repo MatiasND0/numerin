@@ -67,8 +67,8 @@ static key_repeat_state_t s_repeat = {};
 
 typedef enum
 {
-  CALC_MODE_BASIC = 0,
-  CALC_MODE_ADVANCED,
+  CALC_MODE_NORMAL = 0,
+  CALC_MODE_SPECIAL,
 } calc_mode_t;
 
 typedef struct
@@ -81,9 +81,26 @@ typedef struct
   char stack_view[3][24];
   calc_mode_t mode;
   bool has_error;
+  int stack_offset;
+  double last_x;
+  bool has_last_x;
+  double undo_stack[8];
+  size_t undo_depth;
+  bool has_undo;
 } calculator_state_t;
 
 static calculator_state_t s_calc = {};
+
+typedef struct
+{
+  bool pressed;
+  int64_t pressed_at_us;
+} key_hold_state_t;
+
+static key_hold_state_t s_calc_eq_hold = {};
+static key_hold_state_t s_calc_esc_hold = {};
+
+static constexpr int64_t CALC_LONG_PRESS_US = 600 * 1000LL;
 
 static esp_err_t present_ui_frame(const uint8_t *framebuffer, uint8_t *tx_buf);
 
@@ -252,10 +269,67 @@ static void calc_format_number(double value, char *out, size_t out_len)
   snprintf(out, out_len, "%.6g", value);
 }
 
+static void calc_clamp_offset(calculator_state_t *calc)
+{
+  if (!calc)
+    return;
+  int max_offset = (calc->depth == 0) ? 0 : (int)calc->depth - 1;
+  if (calc->stack_offset < 0)
+    calc->stack_offset = 0;
+  if (calc->stack_offset > max_offset)
+    calc->stack_offset = max_offset;
+}
+
+static void calc_clear_entry(calculator_state_t *calc)
+{
+  if (!calc)
+    return;
+  calc->entry[0] = '\0';
+  calc->entry_len = 0;
+  calc->entry_view[0] = '\0';
+}
+
+static void calc_backspace_entry(calculator_state_t *calc)
+{
+  if (!calc)
+    return;
+  if (calc->entry_len == 0)
+  {
+    return;
+  }
+  calc->entry_len--;
+  calc->entry[calc->entry_len] = '\0';
+  if (calc->entry_len == 0)
+  {
+    calc->entry_view[0] = '\0';
+  }
+}
+
+static void calc_save_undo(calculator_state_t *calc)
+{
+  if (!calc)
+    return;
+  memcpy(calc->undo_stack, calc->stack, sizeof(calc->stack));
+  calc->undo_depth = calc->depth;
+  calc->has_undo = true;
+}
+
+static bool calc_restore_undo(calculator_state_t *calc)
+{
+  if (!calc || !calc->has_undo)
+    return false;
+  memcpy(calc->stack, calc->undo_stack, sizeof(calc->stack));
+  calc->depth = calc->undo_depth;
+  calc_clamp_offset(calc);
+  return true;
+}
+
 static void calc_refresh_view(calculator_state_t *calc)
 {
   if (!calc)
     return;
+
+  calc_clamp_offset(calc);
 
   for (int i = 0; i < 3; i++)
   {
@@ -265,7 +339,7 @@ static void calc_refresh_view(calculator_state_t *calc)
   /* S1 es el tope (ultimo valor pusheado), luego S2 y S3. */
   for (int i = 0; i < 3; i++)
   {
-    int idx = (int)calc->depth - 1 - i;
+    int idx = (int)calc->depth - 1 - i - calc->stack_offset;
     if (idx >= 0 && idx < (int)calc->depth)
     {
       calc_format_number(calc->stack[idx], calc->stack_view[i],
@@ -283,17 +357,27 @@ static void calc_refresh_view(calculator_state_t *calc)
   }
 }
 
-static void calc_reset(calculator_state_t *calc)
+static void calc_clear_all(calculator_state_t *calc, bool keep_mode)
 {
   if (!calc)
     return;
-  calc->entry[0] = '\0';
-  calc->entry_len = 0;
+  calc_clear_entry(calc);
   calc->depth = 0;
-  calc->mode = CALC_MODE_BASIC;
+  if (!keep_mode)
+  {
+    calc->mode = CALC_MODE_NORMAL;
+  }
   calc->has_error = false;
+  calc->stack_offset = 0;
+  calc->has_last_x = false;
+  calc->has_undo = false;
   snprintf(calc->entry_view, sizeof(calc->entry_view), "0");
   calc_refresh_view(calc);
+}
+
+static void calc_reset(calculator_state_t *calc)
+{
+  calc_clear_all(calc, false);
 }
 
 static bool calc_append_char(calculator_state_t *calc, char ch)
@@ -335,6 +419,119 @@ static bool calc_push(calculator_state_t *calc, double value)
   return true;
 }
 
+static void calc_set_last_x(calculator_state_t *calc, double value)
+{
+  if (!calc)
+    return;
+  calc->last_x = value;
+  calc->has_last_x = true;
+}
+
+static bool calc_dup_top(calculator_state_t *calc)
+{
+  if (!calc || calc->depth == 0)
+    return false;
+  calc_save_undo(calc);
+  bool ok = calc_push(calc, calc->stack[calc->depth - 1]);
+  calc_clamp_offset(calc);
+  return ok;
+}
+
+static bool calc_drop_top(calculator_state_t *calc)
+{
+  if (!calc || calc->depth == 0)
+    return false;
+  calc_save_undo(calc);
+  calc->depth--;
+  calc_clamp_offset(calc);
+  return true;
+}
+
+static bool calc_roll_up(calculator_state_t *calc)
+{
+  if (!calc || calc->depth < 2)
+    return false;
+  calc_save_undo(calc);
+  double top = calc->stack[calc->depth - 1];
+  for (size_t i = calc->depth - 1; i > 0; i--)
+  {
+    calc->stack[i] = calc->stack[i - 1];
+  }
+  calc->stack[0] = top;
+  calc_clamp_offset(calc);
+  return true;
+}
+
+static bool calc_change_sign(calculator_state_t *calc)
+{
+  if (!calc || calc->depth == 0)
+    return false;
+  calc_save_undo(calc);
+  double v = calc->stack[calc->depth - 1];
+  calc_set_last_x(calc, v);
+  calc->stack[calc->depth - 1] = -v;
+  return true;
+}
+
+static bool calc_square_top(calculator_state_t *calc)
+{
+  if (!calc || calc->depth == 0)
+    return false;
+  calc_save_undo(calc);
+  double v = calc->stack[calc->depth - 1];
+  calc_set_last_x(calc, v);
+  double out = v * v;
+  if (!isfinite(out))
+    return false;
+  calc->stack[calc->depth - 1] = out;
+  return true;
+}
+
+static bool calc_percent_top(calculator_state_t *calc)
+{
+  if (!calc || calc->depth == 0)
+    return false;
+  calc_save_undo(calc);
+  double v = calc->stack[calc->depth - 1];
+  calc_set_last_x(calc, v);
+  calc->stack[calc->depth - 1] = v / 100.0;
+  return true;
+}
+
+static bool calc_fill_stack(calculator_state_t *calc)
+{
+  if (!calc || calc->depth == 0)
+    return false;
+  calc_save_undo(calc);
+  double v = calc->stack[calc->depth - 1];
+  size_t max_depth = sizeof(calc->stack) / sizeof(calc->stack[0]);
+  for (size_t i = calc->depth; i < max_depth; i++)
+  {
+    calc->stack[i] = v;
+  }
+  calc->depth = max_depth;
+  calc_clamp_offset(calc);
+  return true;
+}
+
+static bool calc_recall_last_x(calculator_state_t *calc)
+{
+  if (!calc || !calc->has_last_x)
+    return false;
+  calc_save_undo(calc);
+  if (calc->depth == 0)
+  {
+    calc->stack[0] = calc->last_x;
+    calc->depth = 1;
+  }
+  else
+  {
+    calc->stack[calc->depth - 1] = calc->last_x;
+  }
+  calc_clamp_offset(calc);
+  return true;
+}
+
 static bool calc_commit_entry(calculator_state_t *calc)
 {
   if (!calc)
@@ -356,6 +553,7 @@ static bool calc_commit_entry(calculator_state_t *calc)
 
   calc->entry[0] = '\0';
   calc->entry_len = 0;
+  calc_clamp_offset(calc);
   return true;
 }
 
@@ -366,6 +564,7 @@ static bool calc_apply_operator(calculator_state_t *calc, char op)
   if (calc->depth < 2)
     return false;
 
+  calc_save_undo(calc);
   double b = calc->stack[calc->depth - 1];
   double a = calc->stack[calc->depth - 2];
   double res = 0.0;
@@ -390,8 +589,11 @@ static bool calc_apply_operator(calculator_state_t *calc, char op)
     return false;
   }
 
+  calc_set_last_x(calc, b);
   calc->depth -= 2;
-  return calc_push(calc, res);
+  bool ok = calc_push(calc, res);
+  calc_clamp_offset(calc);
+  return ok;
 }
 
 static bool calc_swap_top(calculator_state_t *calc)
@@ -401,9 +603,11 @@ static bool calc_swap_top(calculator_state_t *calc)
   if (calc->depth < 2)
     return false;
 
+  calc_save_undo(calc);
   double tmp = calc->stack[calc->depth - 1];
   calc->stack[calc->depth - 1] = calc->stack[calc->depth - 2];
   calc->stack[calc->depth - 2] = tmp;
+  calc_clamp_offset(calc);
   return true;
 }
 
@@ -414,10 +618,12 @@ static bool calc_apply_inverse(calculator_state_t *calc)
   if (calc->depth < 1)
     return false;
 
+  calc_save_undo(calc);
   double v = calc->stack[calc->depth - 1];
   if (v == 0.0)
     return false;
 
+  calc_set_last_x(calc, v);
   calc->stack[calc->depth - 1] = 1.0 / v;
   return true;
 }
@@ -429,10 +635,12 @@ static bool calc_apply_sqrt(calculator_state_t *calc)
   if (calc->depth < 1)
     return false;
 
+  calc_save_undo(calc);
   double v = calc->stack[calc->depth - 1];
   if (v < 0.0)
     return false;
 
+  calc_set_last_x(calc, v);
   calc->stack[calc->depth - 1] = sqrt(v);
   return true;
 }
@@ -444,6 +652,7 @@ static bool calc_apply_power(calculator_state_t *calc)
   if (calc->depth < 2)
     return false;
 
+  calc_save_undo(calc);
   double exp = calc->stack[calc->depth - 1];
   double base = calc->stack[calc->depth - 2];
   double out = pow(base, exp);
@@ -451,8 +660,28 @@ static bool calc_apply_power(calculator_state_t *calc)
   if (!isfinite(out))
     return false;
 
+  calc_set_last_x(calc, exp);
   calc->depth -= 2;
-  return calc_push(calc, out);
+  bool ok = calc_push(calc, out);
+  calc_clamp_offset(calc);
+  return ok;
+}
+
+static bool calc_scroll_stack(calculator_state_t *calc, int delta)
+{
+  if (!calc || calc->depth == 0 || delta == 0)
+    return false;
+  int max_offset = (int)calc->depth - 1;
+  int next = calc->stack_offset + delta;
+  if (next < 0)
+    next = 0;
+  if (next > max_offset)
+    next = max_offset;
+  if (next == calc->stack_offset)
+    return false;
+  calc->stack_offset = next;
+  calc_refresh_view(calc);
+  return true;
 }
 
 static void calc_compute(calculator_state_t *calc, char op)
@@ -480,48 +709,82 @@ static void calc_compute(calculator_state_t *calc, char op)
   calc_refresh_view(calc);
 }
 
-static void calc_apply_advanced_key(calculator_state_t *calc, char key_op)
+static bool calc_handle_special_key(calculator_state_t *calc, uint8_t ascii_kc)
 {
   if (!calc)
-    return;
+    return false;
 
-  bool ok = calc_commit_entry(calc);
+  bool ok = true;
 
-  if (ok)
+  switch (ascii_kc)
   {
-    switch (key_op)
-    {
-    case '/':
-      ok = calc_apply_inverse(calc); /* 1/x */
-      break;
-    case '*':
-      ok = calc_apply_sqrt(calc); /* sqrt(x) */
-      break;
-    case '-':
-      ok = calc_apply_power(calc); /* y^x */
-      break;
-    case '+':
-      ok = calc_swap_top(calc); /* swap S1<->S2 */
-      break;
-    default:
-      ok = false;
-      break;
-    }
+  case '+':
+    ok = calc_commit_entry(calc) && calc_swap_top(calc);
+    break;
+  case '-':
+    ok = calc_commit_entry(calc) && calc_roll_up(calc);
+    break;
+  case '*':
+    ok = calc_commit_entry(calc) && calc_apply_sqrt(calc);
+    break;
+  case '/':
+    ok = calc_commit_entry(calc) && calc_apply_inverse(calc);
+    break;
+  case '1':
+    ok = calc_commit_entry(calc) && calc_dup_top(calc);
+    break;
+  case '2':
+    ok = calc_commit_entry(calc) && calc_drop_top(calc);
+    break;
+  case '3':
+    ok = calc_restore_undo(calc);
+    break;
+  case '4':
+    ok = calc_commit_entry(calc) && calc_change_sign(calc);
+    break;
+  case '5':
+    ok = calc_commit_entry(calc) && calc_square_top(calc);
+    break;
+  case '6':
+    ok = calc_commit_entry(calc) && calc_apply_power(calc);
+    break;
+  case '7':
+    ok = calc_commit_entry(calc) && calc_percent_top(calc);
+    break;
+  case '8':
+    ok = calc_commit_entry(calc) && calc_fill_stack(calc);
+    break;
+  case '9':
+    ok = calc_commit_entry(calc) && calc_recall_last_x(calc);
+    break;
+  case '0':
+    calc_clear_entry(calc);
+    ok = true;
+    break;
+  case MATRIX_KEY_ENTER:
+    ok = calc_commit_entry(calc) && calc_dup_top(calc);
+    break;
+  default:
+    return false;
   }
 
   calc->has_error = !ok;
 
-  if (calc->depth > 0)
+  if (ok)
   {
-    calc_format_number(calc->stack[calc->depth - 1], calc->entry_view,
-                       sizeof(calc->entry_view));
-  }
-  else
-  {
-    snprintf(calc->entry_view, sizeof(calc->entry_view), "0");
+    if (calc->depth > 0)
+    {
+      calc_format_number(calc->stack[calc->depth - 1], calc->entry_view,
+                         sizeof(calc->entry_view));
+    }
+    else
+    {
+      snprintf(calc->entry_view, sizeof(calc->entry_view), "0");
+    }
   }
 
   calc_refresh_view(calc);
+  return true;
 }
 
 static void calc_toggle_mode(calculator_state_t *calc)
@@ -529,11 +792,11 @@ static void calc_toggle_mode(calculator_state_t *calc)
   if (!calc)
     return;
 
-  calc->mode = (calc->mode == CALC_MODE_BASIC) ? CALC_MODE_ADVANCED
-                                               : CALC_MODE_BASIC;
+  calc->mode = (calc->mode == CALC_MODE_NORMAL) ? CALC_MODE_SPECIAL
+                                                : CALC_MODE_NORMAL;
 }
 
-static bool calc_handle_key(calculator_state_t *calc, uint8_t ascii_kc)
+static bool calc_handle_normal_key(calculator_state_t *calc, uint8_t ascii_kc)
 {
   if (!calc)
     return false;
@@ -541,14 +804,7 @@ static bool calc_handle_key(calculator_state_t *calc, uint8_t ascii_kc)
   if (ascii_kc == '+' || ascii_kc == '-' || ascii_kc == '*' ||
       ascii_kc == '/')
   {
-    if (calc->mode == CALC_MODE_BASIC)
-    {
-      calc_compute(calc, (char)ascii_kc);
-    }
-    else
-    {
-      calc_apply_advanced_key(calc, (char)ascii_kc);
-    }
+    calc_compute(calc, (char)ascii_kc);
     return true;
   }
 
@@ -577,13 +833,20 @@ static bool calc_handle_key(calculator_state_t *calc, uint8_t ascii_kc)
     return true;
   }
 
-  if (ascii_kc == '=')
+  return false;
+}
+
+static bool calc_handle_key(calculator_state_t *calc, uint8_t ascii_kc)
+{
+  if (!calc)
+    return false;
+
+  if (calc->mode == CALC_MODE_SPECIAL)
   {
-    calc_reset(calc);
-    return true;
+    return calc_handle_special_key(calc, ascii_kc);
   }
 
-  return false;
+  return calc_handle_normal_key(calc, ascii_kc);
 }
 
 static const char *transport_label(const communication_model_t *comm)
@@ -708,6 +971,20 @@ static void on_matrix_key(uint8_t row, uint8_t col, bool pressed)
 
     if (s_ui_display && s_ui_display->screen == DISPLAY_SCREEN_CALCULATOR)
     {
+      if (ascii_kc == '=')
+      {
+        s_calc_eq_hold.pressed = true;
+        s_calc_eq_hold.pressed_at_us = esp_timer_get_time();
+        return;
+      }
+
+      if (ascii_kc == MATRIX_KEY_ESC)
+      {
+        s_calc_esc_hold.pressed = true;
+        s_calc_esc_hold.pressed_at_us = esp_timer_get_time();
+        return;
+      }
+
       if (calc_handle_key(&s_calc, ascii_kc) && s_ui_redraw)
       {
         *s_ui_redraw = true;
@@ -738,6 +1015,50 @@ static void on_matrix_key(uint8_t row, uint8_t col, bool pressed)
   }
   else
   {
+    if (s_ui_display && s_ui_display->screen == DISPLAY_SCREEN_CALCULATOR)
+    {
+      uint8_t ascii_kc = matrix_model_get_keycode(&s_matrix, row, col);
+      if (ascii_kc == '=' && s_calc_eq_hold.pressed)
+      {
+        int64_t held_us = esp_timer_get_time() - s_calc_eq_hold.pressed_at_us;
+        s_calc_eq_hold.pressed = false;
+        if (held_us >= CALC_LONG_PRESS_US)
+        {
+          calc_clear_all(&s_calc, true);
+        }
+        else
+        {
+          calc_toggle_mode(&s_calc);
+        }
+        if (s_ui_redraw)
+        {
+          *s_ui_redraw = true;
+        }
+        return;
+      }
+
+      if (ascii_kc == MATRIX_KEY_ESC && s_calc_esc_hold.pressed)
+      {
+        int64_t held_us = esp_timer_get_time() - s_calc_esc_hold.pressed_at_us;
+        s_calc_esc_hold.pressed = false;
+        if (held_us >= CALC_LONG_PRESS_US)
+        {
+          calc_clear_entry(&s_calc);
+        }
+        else
+        {
+          calc_backspace_entry(&s_calc);
+        }
+        s_calc.has_error = false;
+        calc_refresh_view(&s_calc);
+        if (s_ui_redraw)
+        {
+          *s_ui_redraw = true;
+        }
+        return;
+      }
+    }
+
     /* Cancelar repeticion si se suelta la tecla activa */
     if (s_repeat.active && s_repeat.row == row && s_repeat.col == col)
     {
@@ -1176,8 +1497,10 @@ static void numpad_presenter_task(void *arg)
     case DISPLAY_SCREEN_CALCULATOR:
       if (input.step != 0)
       {
-        calc_toggle_mode(&s_calc);
-        redraw = true;
+        if (calc_scroll_stack(&s_calc, (int)input.step))
+        {
+          redraw = true;
+        }
       }
 
       if (redraw)
@@ -1185,7 +1508,7 @@ static void numpad_presenter_task(void *arg)
         display_view_render_calculator(
             ui_framebuffer, s_calc.entry_view, s_calc.stack_view[0],
             s_calc.stack_view[1], s_calc.stack_view[2],
-            (s_calc.mode == CALC_MODE_ADVANCED), s_comm.usb_connected,
+          (s_calc.mode == CALC_MODE_SPECIAL), s_comm.usb_connected,
             s_calc.has_error);
         ESP_ERROR_CHECK(present_ui_frame(ui_framebuffer, dma_bufs[0]));
         redraw = false;
